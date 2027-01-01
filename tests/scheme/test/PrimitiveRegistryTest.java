@@ -77,7 +77,7 @@ public class PrimitiveRegistryTest {
                 before++;
             }
         }
-        assertEquals(293, before);
+        assertEquals(295, before);
     }
 
     /** A primitive's factory makes a new node each time: a call site runs a node of its own. */
@@ -123,6 +123,8 @@ public class PrimitiveRegistryTest {
                     %mk-unify (%mk-unify 1 1 '())
                     %mk-disequal (%mk-disequal 1 2 '())
                     %mk-disequality-residuals (%mk-disequality-residuals '() '())
+                    %mk-suspend (%mk-suspend (any 1) (any #f) '())
+                    %mk-pop-woken (%mk-pop-woken '())
                     %mk-reify (%mk-reify 1 '())
                     %mk-ground-not-equal? (%mk-ground-not-equal? 1 2 '())
                     number? (number? 1)

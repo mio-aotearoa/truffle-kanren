@@ -96,4 +96,40 @@ public class MiniKanrenExtensionsTest {
                                   (run* (q) (lookupo p (list (cons p 42) (cons p 43)) q))
                                   (run* (q) (== (set p) (set (make-point 7 11)))))))""");
     }
+
+    @Test
+    public void setAndAlistConstraintsSuspendUntilBound() {
+        check("(() ((3)) ((#(set (1 2)) #(set (3 4)))) ((#(set (1)) #(set (2)) #(set (1 2)))))", """
+                        (list (run* (q) (seto q) (== q 5))
+                              (run* (q) (!ino q (set 1 2)) (conde ((== q 1)) ((== q 2)) ((== q 3))))
+                              (run* (a b)
+                                (disjo a b)
+                                (== a (set 1 2))
+                                (conde ((== b (set 2 3))) ((== b (set 3 4)))))
+                              (run* (a b c)
+                                (uniono a b c)
+                                (== c (set 1 2))
+                                (== a (set 1))))""");
+    }
+
+    @Test
+    public void pruneAndBankDeduplicateObservationallyEquivalentAnswers() {
+        check("(((a 1) (c 2)) (((zero) 0) ((one) 1) ((add (one) (one)) 2)))", """
+                        (let ()
+                          (defrel/bank (expr-banko expr val)
+                            (lambda (tuple) (cadr tuple))
+                            (conde
+                              ((== expr '(zero)) (== val 0))
+                              ((== expr '(add (zero) (zero))) (== val 0))
+                              ((== expr '(one)) (== val 1))
+                              ((== expr '(add (one) (zero))) (== val 1))
+                              ((== expr '(add (one) (one))) (== val 2))))
+                          (list (run* (tag n)
+                                  (prune (lambda (s) (walk n s))
+                                         (conde
+                                           ((== tag 'a) (== n 1))
+                                           ((== tag 'b) (== n 1))
+                                           ((== tag 'c) (== n 2)))))
+                                (run* (e v) (expr-banko e v))))""");
+    }
 }

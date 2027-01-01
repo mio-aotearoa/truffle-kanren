@@ -7,9 +7,11 @@
 %mk-var-id 1 1 true 0 scheme.builtins.MiniKanrenPrimitives$VarId
 %mk-walk 2 2 true 0 scheme.builtins.MiniKanrenPrimitives$Walk
 %mk-deep-walk 2 2 true 1 scheme.builtins.MiniKanrenPrimitives$DeepWalk
-%mk-unify 3 3 true 2 scheme.builtins.MiniKanrenPrimitives$Unify
+%mk-unify 3 3 true 1 scheme.builtins.MiniKanrenPrimitives$Unify
 %mk-disequal 3 3 true 1 scheme.builtins.MiniKanrenPrimitives$Disequal
 %mk-disequality-residuals 2 2 true 2 scheme.builtins.MiniKanrenPrimitives$DisequalityResiduals
+%mk-suspend 3 3 true 1 scheme.builtins.MiniKanrenPrimitives$Suspend
+%mk-pop-woken 1 1 true 2 scheme.builtins.MiniKanrenPrimitives$PopWoken
 %mk-reify 2 2 true 1 scheme.builtins.MiniKanrenPrimitives$Reify
 %mk-ground-not-equal? 3 3 true 0 scheme.builtins.MiniKanrenPrimitives$GroundNotEqual
 + 0 -1 true 1 scheme.builtins.NumberPrimitives$Add

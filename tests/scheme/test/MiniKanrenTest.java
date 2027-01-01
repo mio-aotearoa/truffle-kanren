@@ -162,4 +162,61 @@ public class MiniKanrenTest {
         String other = "(define-record-type other (make-other x) other? (x other-x))";
         check("()", "(let () " + definition + other + " (run* (q) (== q (make-point 1 2)) (== q (make-other 1))))");
     }
+
+    @Test
+    public void persistentSubstitutionsScaleAndAcceptManualAlists() {
+        check("(99 ((1) (2)))", """
+                        (list (caar (run 1 (q)
+                                      (letrec ((bind-chain
+                                                (lambda (n var)
+                                                  (if (= n 0)
+                                                      (== var 99)
+                                                      (fresh (next)
+                                                        (== var next)
+                                                        (bind-chain (- n 1) next))))))
+                                        (bind-chain 120 q))))
+                              (run* (q)
+                                (conde ((== q 1)) ((== q 2)))
+                                (lambda (s)
+                                  (let ((v (walk q s)))
+                                    (if (integer? v) (cons s (lambda () '())) '())))))""");
+        check("42", "(let ((a #f)) (run 1 (x) (lambda (s) (set! a x) (cons s (lambda () '())))) (walk a (list (cons a 42))))");
+    }
+
+    @Test
+    public void delayedGoalsWakeOnUnificationChainAndPrune() {
+        check("(((39)) () ((3)))", """
+                        (let ()
+                          (define (add-consto x k r)
+                            (letrec ((check
+                                      (lambda (s)
+                                        (let ((vx (walk x s)) (vr (walk r s)))
+                                          (cond
+                                            ((integer? vx) ((== r (+ vx k)) s))
+                                            ((integer? vr) ((== x (- vr k)) s))
+                                            ((and (var? vx) (var? vr))
+                                             ((delay-goal (list vx vr) check) s))
+                                            (else '()))))))
+                              check))
+                          (define (positiveo x)
+                            (letrec ((check
+                                      (lambda (s)
+                                        (let ((vx (walk x s)))
+                                          (cond
+                                            ((and (integer? vx) (> vx 0)) (cons s (lambda () '())))
+                                            ((var? vx) ((delay-goal (list vx) check) s))
+                                            (else '()))))))
+                              check))
+                          (list (run* (x)
+                                  (fresh (y z)
+                                    (add-consto x 1 y)
+                                    (add-consto y 2 z)
+                                    (== z 42)))
+                                (run* (x)
+                                  (positiveo x)
+                                  (add-consto x 5 2))
+                                (run* (x)
+                                  (positiveo x)
+                                  (conde ((== x -1)) ((== x 0)) ((== x 3))))))""");
+    }
 }

@@ -29,15 +29,17 @@ import scheme.runtime.value.SSymbol;
 import scheme.runtime.value.SVector;
 
 /**
- * The miniKanren engine's core (Java/Truffle): logic variables, walking a substitution,
- * unification with an occurs check, and reification.
+ * The miniKanren engine's core (Java/Truffle): logic variables, persistent AVL-tree substitutions,
+ * occurs-checked unification, variable-indexed tree disequalities, suspended-goal watchlists, and
+ * reification.
  *
  * <p>A logic variable is an immutable two-element vector whose tag is the default object, so it
- * needs no new runtime value type. A substitution is an association list of {@code (variable .
- * value)} pairs. A search state carries a separate store only while a disequality is pending.
- * Records are transparent terms here: records of the same type unify field by field and are
- * rebuilt during reification.
- * Scheme's {@code equal?} remains identity-based for records.
+ * needs no new runtime value type. Search states are immutable {@link KanrenState} objects backed
+ * by a persistent AVL tree keyed by variable ID (for O(log n) lookup and safe structural sharing);
+ * the empty list {@code ()} and manual association lists of {@code (variable . value)} pairs remain
+ * accepted for backward compatibility. Records are transparent terms here: records of the same type
+ * unify field by field and are rebuilt during reification. Scheme's {@code equal?} remains
+ * identity-based for records.
  */
 final class MiniKanrenPrimitives {
 
@@ -59,9 +61,11 @@ final class MiniKanrenPrimitives {
         VAR_ID("%mk-var-id", 1, 1),
         WALK("%mk-walk", 2, 2),
         DEEP_WALK("%mk-deep-walk", 2, 2, Result.NEW_OBJECT),
-        UNIFY("%mk-unify", 3, 3, Result.NEW_LIST),
+        UNIFY("%mk-unify", 3, 3, Result.NEW_OBJECT),
         DISEQUAL("%mk-disequal", 3, 3, Result.NEW_OBJECT),
         DISEQUALITY_RESIDUALS("%mk-disequality-residuals", 2, 2, Result.NEW_LIST),
+        SUSPEND("%mk-suspend", 3, 3, Result.NEW_OBJECT),
+        POP_WOKEN("%mk-pop-woken", 1, 1, Result.NEW_LIST),
         REIFY("%mk-reify", 2, 2, Result.NEW_OBJECT),
         GROUND_NOT_EQUAL("%mk-ground-not-equal?", 3, 3);
 
@@ -98,6 +102,10 @@ final class MiniKanrenPrimitives {
                     return new Disequal();
                 case DISEQUALITY_RESIDUALS:
                     return new DisequalityResiduals();
+                case SUSPEND:
+                    return new Suspend();
+                case POP_WOKEN:
+                    return new PopWoken();
                 case REIFY:
                     return new Reify();
                 case GROUND_NOT_EQUAL:
@@ -109,6 +117,130 @@ final class MiniKanrenPrimitives {
     }
 
     private static final AtomicLong NEXT_ID = new AtomicLong();
+
+    /** Immutable persistent AVL-tree node mapping a logic variable ID to its bound value. */
+    private static final class SubstNode {
+        final long key;
+        final Object variable;
+        final Object value;
+        final SubstNode left;
+        final SubstNode right;
+        final int height;
+
+        SubstNode(long key, Object variable, Object value, SubstNode left, SubstNode right) {
+            this.key = key;
+            this.variable = variable;
+            this.value = value;
+            this.left = left;
+            this.right = right;
+            this.height = 1 + Math.max(height(left), height(right));
+        }
+
+        static int height(SubstNode node) {
+            return node == null ? 0 : node.height;
+        }
+
+        static SubstNode find(SubstNode node, long key) {
+            SubstNode current = node;
+            while (current != null) {
+                if (key == current.key) {
+                    return current;
+                }
+                current = key < current.key ? current.left : current.right;
+            }
+            return null;
+        }
+
+        private static SubstNode rotateRight(SubstNode y) {
+            SubstNode x = y.left;
+            SubstNode updatedY = new SubstNode(y.key, y.variable, y.value, x.right, y.right);
+            return new SubstNode(x.key, x.variable, x.value, x.left, updatedY);
+        }
+
+        private static SubstNode rotateLeft(SubstNode x) {
+            SubstNode y = x.right;
+            SubstNode updatedX = new SubstNode(x.key, x.variable, x.value, x.left, y.left);
+            return new SubstNode(y.key, y.variable, y.value, updatedX, y.right);
+        }
+
+        private static SubstNode balance(long key, Object variable, Object value, SubstNode left, SubstNode right) {
+            int diff = height(left) - height(right);
+            if (diff > 1) {
+                SubstNode adjustedLeft = height(left.left) >= height(left.right) ? left : rotateLeft(left);
+                return rotateRight(new SubstNode(key, variable, value, adjustedLeft, right));
+            }
+            if (diff < -1) {
+                SubstNode adjustedRight = height(right.right) >= height(right.left) ? right : rotateRight(right);
+                return rotateLeft(new SubstNode(key, variable, value, left, adjustedRight));
+            }
+            return new SubstNode(key, variable, value, left, right);
+        }
+
+        /** Persistent iterative insertion; AVL height is O(log N) <= 91 for all 64-bit IDs. */
+        static SubstNode insert(SubstNode root, long key, Object variable, Object value) {
+            SubstNode[] path = new SubstNode[96];
+            boolean[] wentLeft = new boolean[96];
+            int depth = 0;
+            SubstNode current = root;
+            while (current != null) {
+                if (key == current.key) {
+                    SubstNode updated = new SubstNode(key, variable, value, current.left, current.right);
+                    for (int i = depth - 1; i >= 0; i--) {
+                        SubstNode parent = path[i];
+                        updated = wentLeft[i]
+                                        ? new SubstNode(parent.key, parent.variable, parent.value, updated, parent.right)
+                                        : new SubstNode(parent.key, parent.variable, parent.value, parent.left, updated);
+                    }
+                    return updated;
+                }
+                path[depth] = current;
+                if (key < current.key) {
+                    wentLeft[depth] = true;
+                    current = current.left;
+                } else {
+                    wentLeft[depth] = false;
+                    current = current.right;
+                }
+                depth++;
+            }
+            SubstNode updated = new SubstNode(key, variable, value, null, null);
+            for (int i = depth - 1; i >= 0; i--) {
+                SubstNode parent = path[i];
+                updated = wentLeft[i]
+                                ? balance(parent.key, parent.variable, parent.value, updated, parent.right)
+                                : balance(parent.key, parent.variable, parent.value, parent.left, updated);
+            }
+            return updated;
+        }
+    }
+
+    private record Binding(Object variable, Object value) {
+    }
+
+    /**
+     * A conjunction of bindings that must never all hold, indexed by all free variable IDs
+     * referenced anywhere in its bindings. See Rozplokhas and Boulytchev,
+     * <a href="https://minikanren.org/workshop/2020/minikanren-2020-paper6.pdf">Certified Semantics
+     * for Disequality</a>, section 4.2.
+     */
+    private record Disequality(List<Binding> bindings, long[] watchedVarIds, Disequality next) {
+    }
+
+    /**
+     * A suspended Scheme goal waiting until any watched variable becomes bound. The Java runtime
+     * treats {@code goal} as an opaque object and never invokes it; Scheme pops woken goals via
+     * {@code %mk-pop-woken} and runs them in miniKanren's search stream.
+     */
+    private record Suspension(long[] watchedVarIds, Object goal, Suspension next) {
+    }
+
+    private record KanrenState(
+                    SubstNode bindings,
+                    Disequality disequalities,
+                    Suspension suspensions,
+                    Object woken,
+                    SSymbol setTag) implements TruffleObject {
+    }
 
     /** A fresh logic variable: the tag is the default object, which no program can write. */
     @TruffleBoundary
@@ -139,59 +271,70 @@ final class MiniKanrenPrimitives {
         return SchemeError.argument(who, position, "substitution (a list of (variable . value) pairs)", subst);
     }
 
-    private static void checkSubstitution(Object subst, String who, int position) {
-        if (subst != SConstant.EMPTY_LIST && SPair.asPair(subst) == null) {
-            throw badSubstitution(who, position, subst);
+    /** Extracts the persistent substitution tree from a state, empty list, or manual alist. */
+    private static SubstNode toBindings(Object state, String who, int position) {
+        if (state == SConstant.EMPTY_LIST) {
+            return null;
         }
-    }
-
-    private static Object substitution(Object state) {
-        return state instanceof DisequalityState constrained ? constrained.substitution : state;
-    }
-
-    /** The pair whose car is {@code var}, or null; walks the substitution list iteratively. */
-    private static SPair findBinding(Object var, Object subst, String who, int position) {
-        Object rest = subst;
+        if (state instanceof KanrenState ks) {
+            return ks.bindings;
+        }
+        if (SPair.asPair(state) == null) {
+            throw badSubstitution(who, position, state);
+        }
+        ArrayList<SPair> entries = new ArrayList<>();
+        Object rest = state;
         while (rest != SConstant.EMPTY_LIST) {
             SPair p = SPair.asPair(rest);
             if (p == null) {
-                throw badSubstitution(who, position, subst);
+                throw badSubstitution(who, position, state);
             }
             SPair entry = SPair.asPair(p.car);
             if (entry == null) {
-                throw badSubstitution(who, position, subst);
+                throw badSubstitution(who, position, state);
             }
-            if (sameVar(entry.car, var)) {
-                return entry;
-            }
+            entries.add(entry);
             rest = p.cdr;
         }
-        return null;
+        // Insert from tail to head so earlier alist entries shadow later ones.
+        SubstNode root = null;
+        for (int i = entries.size() - 1; i >= 0; i--) {
+            SPair entry = entries.get(i);
+            if (isVar(entry.car)) {
+                root = SubstNode.insert(root, varId((SVector) entry.car), entry.car, entry.cdr);
+            }
+        }
+        return root;
     }
 
-    /** Walks {@code value} through {@code subst} until it is no longer a bound variable. */
-    private static Object walk(Object value, Object subst, String who, int position) {
-        checkSubstitution(subst, who, position);
+    /** Walks {@code value} through {@code bindings} until it is no longer a bound variable. */
+    private static Object walkBindings(Object value, SubstNode bindings) {
         Object current = value;
         while (isVar(current)) {
-            SPair entry = findBinding(current, subst, who, position);
-            if (entry == null) {
+            SubstNode node = SubstNode.find(bindings, varId((SVector) current));
+            if (node == null) {
                 return current;
             }
-            current = entry.cdr;
+            current = node.value;
         }
         return current;
     }
 
-    /** Whether {@code var} occurs in {@code term} under {@code subst}; iterative, with a stack. */
-    private static boolean occurs(Object var, Object term, Object subst, String who, int position) {
+    @TruffleBoundary
+    private static Object walkState(Object value, Object state, String who, int position) {
+        return walkBindings(value, toBindings(state, who, position));
+    }
+
+    /** Whether {@code var} occurs in {@code term} under {@code bindings}; iterative, with a stack. */
+    private static boolean occurs(Object var, Object term, SubstNode bindings) {
+        long targetId = varId((SVector) var);
         Deque<Object> stack = new ArrayDeque<>();
         IdentityHashMap<Object, Boolean> seen = new IdentityHashMap<>();
         stack.push(term);
         while (!stack.isEmpty()) {
-            Object value = walk(stack.pop(), subst, who, position);
+            Object value = walkBindings(stack.pop(), bindings);
             if (isVar(value)) {
-                if (sameVar(value, var)) {
+                if (varId((SVector) value) == targetId) {
                     return true;
                 }
             } else if (value instanceof SPair p) {
@@ -219,37 +362,19 @@ final class MiniKanrenPrimitives {
         return false;
     }
 
-    /** Extends a branch's substitution and checks its outstanding disequalities. */
-    @TruffleBoundary
-    private static Object unify(Object u, Object v, Object state) {
-        Object subst = substitution(state);
-        Object extended = unifyTerms(u, v, subst, "%mk-unify");
-        if (extended == subst) {
-            return state;
-        }
-        if (extended == Boolean.FALSE || !(state instanceof DisequalityState constrained)) {
-            return extended;
-        }
-        return verifyDisequalities(constrained, extended);
-    }
-
-    private static Object unifyTerms(Object u, Object v, Object subst, String who) {
-        Deque<Object> stack = new ArrayDeque<>();
-        stack.push(v);
-        stack.push(u);
-        return unifyPairs(stack, subst, who);
+    private record UnifyOutcome(SubstNode bindings, List<Binding> delta) {
     }
 
     /** Tentatively unifies the worklist's equations, without checking the constraint store. */
-    private static Object unifyPairs(Deque<Object> stack, Object subst, String who) {
-        checkSubstitution(subst, who, 3);
-        Object s = subst;
+    private static UnifyOutcome unifyPairs(Deque<Object> stack, SubstNode initial) {
+        SubstNode s = initial;
+        ArrayList<Binding> delta = null;
         IdentityHashMap<Object, IdentityHashMap<Object, Boolean>> seen = new IdentityHashMap<>();
         while (!stack.isEmpty()) {
             Object a = stack.pop();
             Object b = stack.pop();
-            Object x = walk(a, s, who, 3);
-            Object y = walk(b, s, who, 3);
+            Object x = walkBindings(a, s);
+            Object y = walkBindings(b, s);
             if (x == y) {
                 continue;
             }
@@ -257,15 +382,23 @@ final class MiniKanrenPrimitives {
                 continue;
             }
             if (isVar(x)) {
-                if (occurs(x, y, s, who, 3)) {
-                    return Boolean.FALSE;
+                if (occurs(x, y, s)) {
+                    return null;
                 }
-                s = new SPair(new SPair(x, y), s);
+                s = SubstNode.insert(s, varId((SVector) x), x, y);
+                if (delta == null) {
+                    delta = new ArrayList<>();
+                }
+                delta.add(new Binding(x, y));
             } else if (isVar(y)) {
-                if (occurs(y, x, s, who, 3)) {
-                    return Boolean.FALSE;
+                if (occurs(y, x, s)) {
+                    return null;
                 }
-                s = new SPair(new SPair(y, x), s);
+                s = SubstNode.insert(s, varId((SVector) y), y, x);
+                if (delta == null) {
+                    delta = new ArrayList<>();
+                }
+                delta.add(new Binding(y, x));
             } else if (x instanceof SPair px && y instanceof SPair py) {
                 if (alreadyCompared(x, y, seen)) {
                     continue;
@@ -276,7 +409,7 @@ final class MiniKanrenPrimitives {
                 stack.push(px.car);
             } else if (x instanceof SVector vx && y instanceof SVector vy) {
                 if (vx.length != vy.length) {
-                    return Boolean.FALSE;
+                    return null;
                 }
                 if (alreadyCompared(x, y, seen)) {
                     continue;
@@ -287,7 +420,7 @@ final class MiniKanrenPrimitives {
                 }
             } else if (x instanceof SRecord rx && y instanceof SRecord ry) {
                 if (rx.type != ry.type) {
-                    return Boolean.FALSE;
+                    return null;
                 }
                 if (alreadyCompared(x, y, seen)) {
                     continue;
@@ -297,12 +430,19 @@ final class MiniKanrenPrimitives {
                     stack.push(rx.get(i));
                 }
             } else if (x instanceof SRecord || y instanceof SRecord) {
-                return Boolean.FALSE;
+                return null;
             } else if (!ControlPrimitives.Equal.equal(x, y)) {
-                return Boolean.FALSE;
+                return null;
             }
         }
-        return s;
+        return new UnifyOutcome(s, delta == null ? List.of() : List.copyOf(delta));
+    }
+
+    private static UnifyOutcome unifyTerms(Object u, Object v, SubstNode bindings) {
+        Deque<Object> stack = new ArrayDeque<>();
+        stack.push(v);
+        stack.push(u);
+        return unifyPairs(stack, bindings);
     }
 
     private static boolean alreadyCompared(Object left, Object right,
@@ -311,72 +451,172 @@ final class MiniKanrenPrimitives {
         return rights.put(right, Boolean.TRUE) != null;
     }
 
-    private record Binding(Object variable, Object value) {
+    private static long[] toVarIdArray(Set<Long> ids) {
+        long[] result = new long[ids.size()];
+        int i = 0;
+        for (Long id : ids) {
+            result[i++] = id;
+        }
+        return result;
     }
 
-    /**
-     * A conjunction of bindings that must never all hold. See Rozplokhas and Boulytchev,
-     * <a href="https://minikanren.org/workshop/2020/minikanren-2020-paper6.pdf">Certified Semantics
-     * for Disequality</a>, section 4.2.
-     */
-    private record Disequality(List<Binding> bindings, Disequality next) {
+    private static long[] watchedVariablesForBindings(List<Binding> bindings, SubstNode subst) {
+        Deque<Object> stack = new ArrayDeque<>();
+        for (Binding binding : bindings) {
+            stack.push(binding.variable);
+            stack.push(binding.value);
+        }
+        return toVarIdArray(collectVariables(stack, subst));
     }
 
-    private record DisequalityState(Object substitution, Disequality disequalities, SSymbol setTag) implements TruffleObject {
+    private static boolean watchesAny(long[] watchedVarIds, Set<Long> boundVarIds) {
+        for (long id : watchedVarIds) {
+            if (boundVarIds.contains(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Extends a branch's substitution, verifies touched disequalities, and queues woken goals. */
+    @TruffleBoundary
+    private static Object unify(Object u, Object v, Object state) {
+        SubstNode subst = toBindings(state, "%mk-unify", 3);
+        UnifyOutcome outcome = unifyTerms(u, v, subst);
+        if (outcome == null) {
+            return Boolean.FALSE;
+        }
+        if (outcome.delta.isEmpty()) {
+            return state;
+        }
+        SubstNode extended = outcome.bindings;
+        if (!(state instanceof KanrenState ks)) {
+            return new KanrenState(extended, null, null, SConstant.EMPTY_LIST, null);
+        }
+        Set<Long> boundVarIds = null;
+        if (ks.disequalities != null || ks.suspensions != null) {
+            boundVarIds = new HashSet<>(outcome.delta.size() * 2);
+            for (Binding binding : outcome.delta) {
+                boundVarIds.add(varId((SVector) binding.variable));
+            }
+        }
+        Disequality remainingDisequalities = null;
+        if (ks.disequalities != null) {
+            DisequalityResult verified = verifyDisequalities(ks.disequalities, extended, ks.setTag, boundVarIds);
+            if (!verified.valid) {
+                return Boolean.FALSE;
+            }
+            remainingDisequalities = verified.remaining;
+        }
+        Suspension remainingSuspensions = null;
+        Object woken = ks.woken;
+        if (ks.suspensions != null) {
+            ArrayList<Suspension> kept = new ArrayList<>();
+            ArrayList<Object> newlyWoken = new ArrayList<>();
+            for (Suspension s = ks.suspensions; s != null; s = s.next) {
+                if (watchesAny(s.watchedVarIds, boundVarIds)) {
+                    newlyWoken.add(s.goal);
+                } else {
+                    kept.add(s);
+                }
+            }
+            for (int i = kept.size() - 1; i >= 0; i--) {
+                Suspension s = kept.get(i);
+                remainingSuspensions = new Suspension(s.watchedVarIds, s.goal, remainingSuspensions);
+            }
+            for (int i = newlyWoken.size() - 1; i >= 0; i--) {
+                woken = new SPair(newlyWoken.get(i), woken);
+            }
+        }
+        return new KanrenState(extended, remainingDisequalities, remainingSuspensions, woken, ks.setTag);
+    }
+
+    private record DisequalityResult(boolean valid, Disequality remaining) {
+    }
+
+    private static DisequalityResult verifyDisequalities(
+                    Disequality head, SubstNode subst, SSymbol setTag, Set<Long> boundVarIds) {
+        ArrayList<Disequality> outstanding = new ArrayList<>();
+        Deque<Object> equations = new ArrayDeque<>();
+        IdentityHashMap<Object, TreeVisit> visited = new IdentityHashMap<>();
+        for (Disequality clause = head; clause != null; clause = clause.next) {
+            if (!watchesAny(clause.watchedVarIds, boundVarIds)) {
+                outstanding.add(clause);
+                continue;
+            }
+            for (Binding binding : clause.bindings.reversed()) {
+                requireTree(binding.variable, subst, setTag, visited);
+                requireTree(binding.value, subst, setTag, visited);
+                equations.push(binding.value);
+                equations.push(binding.variable);
+            }
+            UnifyOutcome trial = unifyPairs(equations, subst);
+            equations.clear();
+            if (trial == null) {
+                // Disproved: this disequality is now permanently satisfied.
+                continue;
+            }
+            if (trial.delta.isEmpty()) {
+                // Violated: all bindings in the disequality hold under subst.
+                return new DisequalityResult(false, null);
+            }
+            long[] watched = watchedVariablesForBindings(trial.delta, subst);
+            outstanding.add(new Disequality(trial.delta, watched, null));
+        }
+        Disequality remaining = null;
+        for (int i = outstanding.size() - 1; i >= 0; i--) {
+            Disequality clause = outstanding.get(i);
+            remaining = new Disequality(clause.bindings, clause.watchedVarIds, remaining);
+        }
+        return new DisequalityResult(true, remaining);
     }
 
     @TruffleBoundary
     private static Object disequal(Object left, Object right, Object state, SchemeContext context) {
-        Object subst = substitution(state);
+        SubstNode subst = toBindings(state, "%mk-disequal", 3);
         SSymbol setTag = context.symbols.intern("set");
         IdentityHashMap<Object, TreeVisit> visited = new IdentityHashMap<>();
         requireTree(left, subst, setTag, visited);
         requireTree(right, subst, setTag, visited);
-        Object trial = unifyTerms(left, right, subst, "%mk-disequal");
-        if (trial == Boolean.FALSE) {
+        UnifyOutcome trial = unifyTerms(left, right, subst);
+        if (trial == null) {
             return state;
         }
-        if (trial == subst) {
+        if (trial.delta.isEmpty()) {
             return Boolean.FALSE;
         }
-        Disequality previous = state instanceof DisequalityState constrained ? constrained.disequalities : null;
-        return new DisequalityState(subst, new Disequality(bindingDelta(trial, subst), previous), setTag);
+        long[] watched = watchedVariablesForBindings(trial.delta, subst);
+        Disequality previous = state instanceof KanrenState ks ? ks.disequalities : null;
+        Suspension suspensions = state instanceof KanrenState ks ? ks.suspensions : null;
+        Object woken = state instanceof KanrenState ks ? ks.woken : SConstant.EMPTY_LIST;
+        return new KanrenState(subst, new Disequality(trial.delta, watched, previous), suspensions, woken, setTag);
     }
 
-    private static List<Binding> bindingDelta(Object extended, Object subst) {
-        ArrayList<Binding> bindings = new ArrayList<>();
-        for (Object current = extended; current != subst; current = ((SPair) current).cdr) {
-            SPair entry = (SPair) ((SPair) current).car;
-            bindings.add(new Binding(entry.car, entry.cdr));
+    @TruffleBoundary
+    private static Object suspend(Object watchedTerms, Object goal, Object state) {
+        SubstNode subst = toBindings(state, "%mk-suspend", 3);
+        Deque<Object> stack = new ArrayDeque<>();
+        stack.push(watchedTerms);
+        Set<Long> freeVars = collectVariables(stack, subst);
+        if (freeVars.isEmpty()) {
+            return Boolean.FALSE;
         }
-        return List.copyOf(bindings.reversed());
+        long[] watched = toVarIdArray(freeVars);
+        Disequality disequalities = state instanceof KanrenState ks ? ks.disequalities : null;
+        Suspension previous = state instanceof KanrenState ks ? ks.suspensions : null;
+        Object woken = state instanceof KanrenState ks ? ks.woken : SConstant.EMPTY_LIST;
+        SSymbol setTag = state instanceof KanrenState ks ? ks.setTag : null;
+        return new KanrenState(subst, disequalities, new Suspension(watched, goal, previous), woken, setTag);
     }
 
-    private static Object verifyDisequalities(DisequalityState state, Object subst) {
-        Deque<List<Binding>> outstanding = new ArrayDeque<>();
-        Deque<Object> equations = new ArrayDeque<>();
-        IdentityHashMap<Object, TreeVisit> visited = new IdentityHashMap<>();
-        for (Disequality clause = state.disequalities; clause != null; clause = clause.next) {
-            for (Binding binding : clause.bindings.reversed()) {
-                requireTree(binding.variable, subst, state.setTag, visited);
-                requireTree(binding.value, subst, state.setTag, visited);
-                equations.push(binding.value);
-                equations.push(binding.variable);
-            }
-            Object trial = unifyPairs(equations, subst, "=/=");
-            equations.clear();
-            if (trial == subst) {
-                return Boolean.FALSE;
-            }
-            if (trial != Boolean.FALSE) {
-                outstanding.push(bindingDelta(trial, subst));
-            }
+    @TruffleBoundary
+    private static Object popWoken(Object state) {
+        toBindings(state, "%mk-pop-woken", 1);
+        if (state instanceof KanrenState ks && ks.woken != SConstant.EMPTY_LIST) {
+            KanrenState clean = new KanrenState(ks.bindings, ks.disequalities, ks.suspensions, SConstant.EMPTY_LIST, ks.setTag);
+            return new SPair(ks.woken, clean);
         }
-        Disequality remaining = null;
-        for (List<Binding> bindings : outstanding) {
-            remaining = new Disequality(bindings, remaining);
-        }
-        return remaining == null ? subst : new DisequalityState(subst, remaining, state.setTag);
+        return Boolean.FALSE;
     }
 
     private record TreeVisited(Object term) {
@@ -388,7 +628,7 @@ final class MiniKanrenPrimitives {
     }
 
     /** The Scheme layer has separate extensional set equality. A tree constraint excludes sets. */
-    private static void requireTree(Object term, Object subst, SSymbol setTag, IdentityHashMap<Object, TreeVisit> visited) {
+    private static void requireTree(Object term, SubstNode subst, SSymbol setTag, IdentityHashMap<Object, TreeVisit> visited) {
         Deque<Object> stack = new ArrayDeque<>();
         stack.push(term);
         while (!stack.isEmpty()) {
@@ -397,7 +637,7 @@ final class MiniKanrenPrimitives {
                 visited.put(finished.term, TreeVisit.DONE);
                 continue;
             }
-            Object value = walk(current, subst, "%mk-disequal", 3);
+            Object value = walkBindings(current, subst);
             if (isVar(value) || !isContainer(value)) {
                 continue;
             }
@@ -405,7 +645,7 @@ final class MiniKanrenPrimitives {
             if (previous == TreeVisit.DONE) {
                 continue;
             }
-            if (previous == TreeVisit.ACTIVE || value instanceof SVector vector && vector.length != 0 && walk(vector.get(0), subst, "%mk-disequal", 3) == setTag) {
+            if (previous == TreeVisit.ACTIVE || value instanceof SVector vector && vector.length != 0 && walkBindings(vector.get(0), subst) == setTag) {
                 throw SchemeError.of("=/=: expected a finite tree without sets", term);
             }
             stack.push(new TreeVisited(value));
@@ -432,11 +672,11 @@ final class MiniKanrenPrimitives {
         }
     }
 
-    private static Set<Long> collectVariables(Deque<Object> stack, Object subst) {
+    private static Set<Long> collectVariables(Deque<Object> stack, SubstNode subst) {
         Set<Long> variables = new HashSet<>();
         Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());
         while (!stack.isEmpty()) {
-            Object value = walk(stack.pop(), subst, "%mk-disequality-residuals", 2);
+            Object value = walkBindings(stack.pop(), subst);
             if (isVar(value)) {
                 variables.add(varId((SVector) value));
             } else if (isContainer(value) && visited.add(value)) {
@@ -447,18 +687,22 @@ final class MiniKanrenPrimitives {
     }
 
     @TruffleBoundary
-    private static Object disequalityResiduals(Object query, DisequalityState constrained) {
+    private static Object disequalityResiduals(Object query, Object state) {
+        toBindings(state, "%mk-disequality-residuals", 2);
+        if (!(state instanceof KanrenState ks) || ks.disequalities == null) {
+            return SConstant.EMPTY_LIST;
+        }
         Deque<Object> terms = new ArrayDeque<>();
         terms.push(query);
-        Set<Long> visible = collectVariables(terms, constrained.substitution);
+        Set<Long> visible = collectVariables(terms, ks.bindings);
         Object residuals = SConstant.EMPTY_LIST;
-        for (Disequality clause = constrained.disequalities; clause != null; clause = clause.next) {
+        for (Disequality clause = ks.disequalities; clause != null; clause = clause.next) {
             for (Binding binding : clause.bindings) {
                 terms.push(binding.variable);
                 terms.push(binding.value);
             }
             // A hidden variable can always take a fresh symbol that falsifies its equation.
-            if (visible.containsAll(collectVariables(terms, constrained.substitution))) {
+            if (visible.containsAll(collectVariables(terms, ks.bindings))) {
                 Object bindings = SConstant.EMPTY_LIST;
                 for (Binding binding : clause.bindings.reversed()) {
                     Object equation = new SPair(binding.variable, new SPair(binding.value, SConstant.EMPTY_LIST));
@@ -481,13 +725,11 @@ final class MiniKanrenPrimitives {
 
     /** Walks pairs and vectors iteratively, preserving record identity for the set and alist predicates. */
     @TruffleBoundary
-    private static Object deepWalk(Object term, Object subst) {
-        return deepWalk(term, subst, "%mk-deep-walk");
+    private static Object deepWalk(Object term, Object state) {
+        return deepWalkBindings(term, toBindings(state, "%mk-deep-walk", 2));
     }
 
-    @TruffleBoundary
-    private static Object deepWalk(Object term, Object subst, String who) {
-        checkSubstitution(subst, who, 2);
+    private static Object deepWalkBindings(Object term, SubstNode subst) {
         Deque<Object> tasks = new ArrayDeque<>();
         Deque<Object> results = new ArrayDeque<>();
         tasks.push(term);
@@ -504,7 +746,7 @@ final class MiniKanrenPrimitives {
                 }
                 results.push(new SVector(elements, false));
             } else {
-                Object value = walk(task, subst, who, 2);
+                Object value = walkBindings(task, subst);
                 if (value instanceof SPair p) {
                     tasks.push(new BuildPair());
                     tasks.push(p.cdr);
@@ -524,16 +766,15 @@ final class MiniKanrenPrimitives {
 
     /** Disequality for terms whose set-specific equality has already been excluded by Scheme. */
     @TruffleBoundary
-    private static boolean groundNotEqual(Object left, Object right, Object subst) {
-        checkSubstitution(subst, "%mk-ground-not-equal?", 3);
-        return !ControlPrimitives.Equal.equal(deepWalk(left, subst, "%mk-ground-not-equal?"),
-                        deepWalk(right, subst, "%mk-ground-not-equal?"));
+    private static boolean groundNotEqual(Object left, Object right, Object state) {
+        SubstNode subst = toBindings(state, "%mk-ground-not-equal?", 3);
+        return !ControlPrimitives.Equal.equal(deepWalkBindings(left, subst), deepWalkBindings(right, subst));
     }
 
-    /** Reifies {@code term} under {@code subst}: unbound variables become symbols _.0, _.1, ... */
+    /** Reifies {@code term} under {@code state}: unbound variables become symbols _.0, _.1, ... */
     @TruffleBoundary
-    private static Object reify(Object term, Object subst, SchemeContext context) {
-        checkSubstitution(subst, "%mk-reify", 2);
+    private static Object reify(Object term, Object state, SchemeContext context) {
+        SubstNode subst = toBindings(state, "%mk-reify", 2);
         Map<Long, Long> canonical = new HashMap<>();
         Deque<Object> tasks = new ArrayDeque<>();
         Deque<Object> results = new ArrayDeque<>();
@@ -557,7 +798,7 @@ final class MiniKanrenPrimitives {
                 }
                 results.push(record);
             } else {
-                Object value = walk(task, subst, "%mk-reify", 2);
+                Object value = walkBindings(task, subst);
                 if (isVar(value)) {
                     long id = varId((SVector) value);
                     Long index = canonical.get(id);
@@ -615,14 +856,14 @@ final class MiniKanrenPrimitives {
     static final class Walk extends PrimitiveNode {
         @Override
         public Object invoke(Object[] args) {
-            return walk(args[1], substitution(args[2]), "%mk-walk", 2);
+            return walkState(args[1], args[2], "%mk-walk", 2);
         }
     }
 
     static final class DeepWalk extends PrimitiveNode {
         @Override
         public Object invoke(Object[] args) {
-            return deepWalk(args[1], substitution(args[2]));
+            return deepWalk(args[1], args[2]);
         }
     }
 
@@ -643,21 +884,35 @@ final class MiniKanrenPrimitives {
     static final class DisequalityResiduals extends PrimitiveNode {
         @Override
         public Object invoke(Object[] args) {
-            return args[2] instanceof DisequalityState constrained ? disequalityResiduals(args[1], constrained) : SConstant.EMPTY_LIST;
+            return disequalityResiduals(args[1], args[2]);
+        }
+    }
+
+    static final class Suspend extends PrimitiveNode {
+        @Override
+        public Object invoke(Object[] args) {
+            return suspend(args[1], args[2], args[3]);
+        }
+    }
+
+    static final class PopWoken extends PrimitiveNode {
+        @Override
+        public Object invoke(Object[] args) {
+            return popWoken(args[1]);
         }
     }
 
     static final class Reify extends PrimitiveNode {
         @Override
         public Object invoke(Object[] args) {
-            return reify(args[1], substitution(args[2]), SchemeContext.get(this));
+            return reify(args[1], args[2], SchemeContext.get(this));
         }
     }
 
     static final class GroundNotEqual extends PrimitiveNode {
         @Override
         public Object invoke(Object[] args) {
-            return groundNotEqual(args[1], args[2], substitution(args[3]));
+            return groundNotEqual(args[1], args[2], args[3]);
         }
     }
 }

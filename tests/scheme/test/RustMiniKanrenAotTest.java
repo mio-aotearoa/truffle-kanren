@@ -79,4 +79,18 @@ public class RustMiniKanrenAotTest extends RustMiniKanrenFixture {
                         fn main() { (section_limit(4294967294), section_limit(4294967296)) }
                         """);
     }
+
+    @Test
+    public void reversesArithmeticBoundsMutationsAndBunRoundUp() {
+        assertEquals(41, query.execute("fn main() { let y = _ + 1; let z = y * 2; z - 4 }", 80).asInt());
+        assertEquals(14, query.execute("fn main() { let mut x = _; x = x * 3; x = x + 6; x }", 48).asInt());
+        assertEquals(14, query.execute("fn main() { let a = _ * 3; let b = u32::try_from(a).expect(\"ok\"); b - 2 }", 40).asInt());
+        assertEquals(42, query.execute("fn main() { if _ == 42 { 1 } else { 0 } }", 1).asInt());
+        assertEquals(41, query.execute("fn add1(x: u64) -> u64 { x + 1 } fn main() { add1(_) }", 42).asInt());
+        assertEquals("#f", query.execute("fn add1(x: u64) -> u64 { x + 1 } fn main() { add1(_) }", 0).toString());
+        assertEquals("((9) (10) (11) (12) (13) (14) (15) (16))",
+                        inferAll.execute(BUN_ROUND_UP + "fn main() { round_up(_, 8) }", 16).toString());
+        assertEquals("((0))",
+                        inferAll.execute(BUN_ROUND_UP + "fn main() { round_up(_, 8) }", 0).toString());
+    }
 }

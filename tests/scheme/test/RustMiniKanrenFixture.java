@@ -27,6 +27,7 @@ public abstract class RustMiniKanrenFixture {
     static Context context;
     static Value query;
     static Value branches;
+    static Value inferAll;
 
     @BeforeClass
     public static void loadExample() throws IOException {
@@ -46,10 +47,14 @@ public abstract class RustMiniKanrenFixture {
                                 (rust-infer-source-input source (car output))))
                           (lambda (source)
                             (run 2 (input result)
-                              (rust-eval (rust-parse source) (list (cons #t input)) result))))
+                              (rust-eval (rust-parse source) (list (cons #t input)) result)))
+                          (lambda (source output)
+                            (run* (input)
+                              (rust-eval (rust-parse source) (list (cons #t input)) output))))
                         """, "rust.scm").buildLiteral());
         query = queries.getArrayElement(0);
         branches = queries.getArrayElement(1);
+        inferAll = queries.getArrayElement(2);
     }
 
     @AfterClass

@@ -61,7 +61,9 @@ returns from that function before the remaining statements run.
 [Rust let statements](https://doc.rust-lang.org/reference/statements.html#let-statements)
 
 The layout regression evaluates Bun's unchanged `plan_sections` and
-`round_up` with three section types. The test suite also evaluates the
+`round_up` with three section types both forward and backward—solving unknown
+section counts and alignment offsets via `(minikanren)`'s suspended-goal
+constraints (`delay-goal`). The test suite also evaluates the
 unchanged `byte_count` helper and exercises checked offset conversions.
 An array `map` fixture also advances the running offset between sections and
 uses the captured offset after the map to compute the final aligned size.

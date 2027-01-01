@@ -2,8 +2,10 @@
   (import (scheme base)
           (only (r7rs %primitives)
                 %mk-var %mk-var? %mk-walk %mk-deep-walk %mk-unify %mk-reify
-                %mk-disequal %mk-disequality-residuals %mk-ground-not-equal?))
+                %mk-disequal %mk-disequality-residuals %mk-ground-not-equal?
+                %mk-suspend %mk-pop-woken))
   (export run run* fresh conde == =/= var? walk unify reify
+          delay-goal prune defrel/bank
           disj disj-conc disj-list conj conj-sce
           set? set empty-set set->list set-union set-intersection set-difference
           set-member? set-size set-empty? set-subset? set=?
@@ -82,12 +84,30 @@
 
     (define (succeed s) (s-cons s (lambda () '())))
 
+    ;; Run any suspended goals woken by the latest unification, chaining as woken goals
+    ;; unify additional variables.
+    (define (wake-suspended s)
+      (let ((popped (%mk-pop-woken s)))
+        (if popped
+            ((conj-all (car popped)) (cdr popped))
+            (succeed s))))
+
+    ;; On-demand laziness (Walrus '25 / Goals as Constraints '23): suspend goal until any
+    ;; currently unbound variable reachable from watched-terms becomes bound. If all watched
+    ;; terms are already ground, run goal immediately.
+    (define (delay-goal watched-terms goal)
+      (lambda (s)
+        (let ((suspended (%mk-suspend watched-terms goal s)))
+          (if suspended
+              (succeed suspended)
+              (goal s)))))
+
     ;; Goals are procedures over search states. Custom goals can inspect and extend a state
     ;; through walk and unify.
     (define (== u v)
       (lambda (s)
         (let ((s (unify u v s)))
-          (if s (succeed s) '()))))
+          (if s (wake-suspended s) '()))))
 
     ;; Tree disequality. The solver rejects circular terms and set objects, including
     ;; those reached by walking a variable in a pending constraint.
@@ -156,6 +176,98 @@
          (disj-conc (lambda (s) ((conj-all (list g ...)) s))
                     (lambda (s) ((conde more ...) s))))))
 
+    ;; Observational deduplication and bottom-up memoization (Kudasov '26, arXiv:2607.25373).
+    (define (s-prune key-fn stream)
+      (let loop ((s stream) (seen '()))
+        (if (s-null? s)
+            '()
+            (let* ((st (s-car s))
+                   (k (key-fn st)))
+              (if (member k seen)
+                  (loop (s-cdr s) seen)
+                  (s-cons st (lambda () (loop (s-cdr s) (cons k seen)))))))))
+
+    (define (prune key-fn goal)
+      (lambda (s)
+        (s-prune key-fn (goal s))))
+
+    (define (reified-var-symbol? x)
+      (and (symbol? x)
+           (let ((s (symbol->string x)))
+             (and (>= (string-length s) 3)
+                  (char=? (string-ref s 0) #\_)
+                  (char=? (string-ref s 1) #\.)
+                  (let loop ((i 2))
+                    (or (= i (string-length s))
+                        (and (char>=? (string-ref s i) #\0)
+                             (char<=? (string-ref s i) #\9)
+                             (loop (+ i 1)))))))))
+
+    (define (instantiate-template term)
+      (let ((vars '()))
+        (let walk-term ((t term))
+          (cond
+            ((reified-var-symbol? t)
+             (let ((hit (assq t vars)))
+               (if hit
+                   (cdr hit)
+                   (let ((v (%mk-var)))
+                     (set! vars (cons (cons t v) vars))
+                     v))))
+            ((pair? t) (cons (walk-term (car t)) (walk-term (cdr t))))
+            ((vector? t) (list->vector (map walk-term (vector->list t))))
+            (else t)))))
+
+    ;; Lazily memoizes a relation's canonical, key-pruned answer stream and replays it
+    ;; at every call site by unifying fresh instances of each cached tuple.
+    (define (make-banked-relation arity key-fn body-fn)
+      (let ((cache #f))
+        (define (ensure-cache!)
+          (unless cache
+            ;; Install the lazy entry thunk before invoking body-fn so recursive relations can
+            ;; reference the bank without re-entering initialization.
+            (set! cache
+                  (lambda ()
+                    (let* ((vars (let loop ((n arity) (acc '()))
+                                   (if (= n 0) acc (loop (- n 1) (cons (%mk-var) acc)))))
+                           (raw ((apply body-fn vars) '()))
+                           (pruned (s-prune (lambda (st) (key-fn (reify vars st))) raw)))
+                      (letrec ((wrap
+                                (lambda (stream)
+                                  (if (s-null? stream)
+                                      '()
+                                      (let ((node (cons (reify vars (s-car stream)) #f))
+                                            (tail-thunk (cdr stream)))
+                                        (set-cdr! node (lambda ()
+                                                         (let ((next (wrap (tail-thunk))))
+                                                           (set-cdr! node next)
+                                                           next)))
+                                        node)))))
+                        (let ((first (wrap pruned)))
+                          (set! cache first)
+                          first)))))))
+        (define (replay-node node args)
+          (lambda (s)
+            (let ((entry (if (procedure? node) (node) node)))
+              (if (null? entry)
+                  '()
+                  (let ((next-stream (lambda () ((replay-node (cdr entry) args) s))))
+                    (s-interleave ((== args (instantiate-template (car entry))) s)
+                                  next-stream))))))
+        (lambda args
+          (ensure-cache!)
+          (replay-node cache args))))
+
+    (define-syntax defrel/bank
+      (syntax-rules ()
+        ((defrel/bank (name arg ...) key-fn g ...)
+         (define name
+           (make-banked-relation
+            (length '(arg ...))
+            key-fn
+            (lambda (arg ...)
+              (conj-all (list g ...))))))))
+
     (define (answers n vars goal)
       (map (lambda (s)
              (let ((residuals (%mk-disequality-residuals vars s)))
@@ -163,7 +275,7 @@
                    (map (lambda (v) (reify v s)) vars)
                    ;; Reify the answers and their constraints under the same variable names.
                    (reify (append vars (list (cons '=/= residuals))) s))))
-           (s-take n (goal '()))))
+           (s-take n (bind (goal '()) wake-suspended))))
 
     (define (check-count who n)
       (if (not (or (not n) (and (exact-integer? n) (>= n 0))))
@@ -292,114 +404,181 @@
       (%mk-deep-walk term s))
 
     (define (goal-not-equal a b)
-      ;; This is the existing ground disequality predicate. cKanren's delayed disequality store
-      ;; would retain prohibited substitutions for later propagation; the Java primitive below
-      ;; accelerates this ground case while set terms keep their extensional equality here.
-      (lambda (s)
-        (let ((va (minikanren-deep-walk a s)) (vb (minikanren-deep-walk b s)))
-          (if (and (not (var? va)) (not (var? vb))
-                   (if (or (set-object? va) (set-object? vb))
-                       (not (set-element-equal? va vb))
-                       (%mk-ground-not-equal? va vb s)))
-              (succeed s)
-              '()))))
+      ;; Suspends if either term is still an unbound variable; enforces extensional set
+      ;; disequality for sets and Java-accelerated ground disequality otherwise.
+      (letrec ((check
+                (lambda (s)
+                  (let ((va (minikanren-deep-walk a s)) (vb (minikanren-deep-walk b s)))
+                    (cond
+                      ((or (var? va) (var? vb))
+                       ((delay-goal (list va vb) check) s))
+                      ((if (or (set-object? va) (set-object? vb))
+                           (not (set-element-equal? va vb))
+                           (%mk-ground-not-equal? va vb s))
+                       (succeed s))
+                      (else '()))))))
+        check))
 
-    ;; Type constraint: a variable is allowed, a set object passes, anything else fails.
+    ;; Type constraint: suspends while x is an unbound variable and enforces set? once bound.
     (define (seto x)
-      (lambda (s)
-        (let ((v (walk x s)))
-          (if (or (var? v) (set-object? v)) (succeed s) '()))))
+      (letrec ((check
+                (lambda (s)
+                  (let ((v (walk x s)))
+                    (cond
+                      ((set-object? v) (succeed s))
+                      ((var? v) ((delay-goal (list v) check) s))
+                      (else '()))))))
+        check))
 
-    ;; Membership: disjunction over a finite, ground set's elements.
+    ;; Membership: disjunction over a finite set's elements; suspends if the set is unbound.
     (define (ino el st)
-      (lambda (s)
-        (let ((v (minikanren-deep-walk st s)))
-          (if (set-object? v)
-              ((disj-list (map (lambda (e) (== el e)) (set->list v))) s)
-              '()))))
+      (letrec ((check
+                (lambda (s)
+                  (let ((v (minikanren-deep-walk st s)))
+                    (cond
+                      ((set-object? v)
+                       ((disj-list (map (lambda (e) (== el e)) (set->list v))) s))
+                      ((var? v) ((delay-goal (list v) check) s))
+                      (else '()))))))
+        check))
 
     (define (!ino el st)
-      (lambda (s)
-        (let ((v (minikanren-deep-walk st s)) (e (minikanren-deep-walk el s)))
-          (if (and (set-object? v) (not (var? e)) (not (set-member? e v)))
-              (succeed s)
-              '()))))
+      (letrec ((check
+                (lambda (s)
+                  (let ((v (minikanren-deep-walk st s)) (e (minikanren-deep-walk el s)))
+                    (cond
+                      ((and (not (var? v)) (not (set-object? v))) '())
+                      ((or (var? v) (var? e))
+                       ((delay-goal (list v e) check) s))
+                      ((not (set-member? e v))
+                       (succeed s))
+                      (else '()))))))
+        check))
 
     (define (disjo a b)
-      (lambda (s)
-        (let ((va (minikanren-deep-walk a s)) (vb (minikanren-deep-walk b s)))
-          (if (and (set-object? va) (set-object? vb)
-                   (let loop ((xs (set->list va)))
-                     (or (null? xs)
-                         (and (not (set-member? (car xs) vb)) (loop (cdr xs))))))
-              (succeed s)
-              '()))))
+      (letrec ((check
+                (lambda (s)
+                  (let ((va (minikanren-deep-walk a s)) (vb (minikanren-deep-walk b s)))
+                    (cond
+                      ((or (and (not (var? va)) (not (set-object? va)))
+                           (and (not (var? vb)) (not (set-object? vb))))
+                       '())
+                      ((or (var? va) (var? vb))
+                       ((delay-goal (list va vb) check) s))
+                      ((let loop ((xs (set->list va)))
+                         (or (null? xs)
+                             (and (not (set-member? (car xs) vb)) (loop (cdr xs)))))
+                       (succeed s))
+                      (else '()))))))
+        check))
 
     (define (!disjo a b)
-      (lambda (s)
-        (let ((va (minikanren-deep-walk a s)) (vb (minikanren-deep-walk b s)))
-          (if (and (set-object? va) (set-object? vb)
-                   (let loop ((xs (set->list va)))
-                     (and (pair? xs)
-                          (or (set-member? (car xs) vb) (loop (cdr xs))))))
-              (succeed s)
-              '()))))
+      (letrec ((check
+                (lambda (s)
+                  (let ((va (minikanren-deep-walk a s)) (vb (minikanren-deep-walk b s)))
+                    (cond
+                      ((or (and (not (var? va)) (not (set-object? va)))
+                           (and (not (var? vb)) (not (set-object? vb))))
+                       '())
+                      ((or (var? va) (var? vb))
+                       ((delay-goal (list va vb) check) s))
+                      ((let loop ((xs (set->list va)))
+                         (and (pair? xs)
+                              (or (set-member? (car xs) vb) (loop (cdr xs)))))
+                       (succeed s))
+                      (else '()))))))
+        check))
 
     (define (uniono a b c)
-      (lambda (s)
-        (let ((va (minikanren-deep-walk a s))
-              (vb (minikanren-deep-walk b s))
-              (vc (minikanren-deep-walk c s)))
-          (cond
-            ((and (set-object? va) (set-object? vb) (set-object? vc))
-             (if (set=? (set-union va vb) vc) (succeed s) '()))
-            ((and (set-object? va) (set-object? vb) (var? vc))
-             ((== c (set-union va vb)) s))
-            ((and (set-object? va) (set-object? vc) (var? vb) (set-subset? va vc))
-             ((== b (set-difference vc va)) s))
-            ((and (set-object? vb) (set-object? vc) (var? va) (set-subset? vb vc))
-             ((== a (set-difference vc vb)) s))
-            (else '())))))
+      (letrec ((check
+                (lambda (s)
+                  (let ((va (minikanren-deep-walk a s))
+                        (vb (minikanren-deep-walk b s))
+                        (vc (minikanren-deep-walk c s)))
+                    (cond
+                      ((or (and (not (var? va)) (not (set-object? va)))
+                           (and (not (var? vb)) (not (set-object? vb)))
+                           (and (not (var? vc)) (not (set-object? vc))))
+                       '())
+                      ((and (set-object? va) (set-object? vb) (set-object? vc))
+                       (if (set=? (set-union va vb) vc) (succeed s) '()))
+                      ((and (set-object? va) (set-object? vb) (var? vc))
+                       ((== c (set-union va vb)) s))
+                      ((and (set-object? va) (set-object? vc) (var? vb))
+                       (if (set-subset? va vc) ((== b (set-difference vc va)) s) '()))
+                      ((and (set-object? vb) (set-object? vc) (var? va))
+                       (if (set-subset? vb vc) ((== a (set-difference vc vb)) s) '()))
+                      (else ((delay-goal (list va vb vc) check) s)))))))
+        check))
 
     (define (union+o a b c)
       (conj (uniono a b c) (disjo a b)))
 
     (define (!uniono a b c)
-      (lambda (s)
-        (let ((va (minikanren-deep-walk a s))
-              (vb (minikanren-deep-walk b s))
-              (vc (minikanren-deep-walk c s)))
-          (if (and (set-object? va) (set-object? vb) (set-object? vc)
-                   (not (set=? (set-union va vb) vc)))
-              (succeed s)
-              '()))))
+      (letrec ((check
+                (lambda (s)
+                  (let ((va (minikanren-deep-walk a s))
+                        (vb (minikanren-deep-walk b s))
+                        (vc (minikanren-deep-walk c s)))
+                    (cond
+                      ((or (and (not (var? va)) (not (set-object? va)))
+                           (and (not (var? vb)) (not (set-object? vb)))
+                           (and (not (var? vc)) (not (set-object? vc))))
+                       '())
+                      ((or (var? va) (var? vb) (var? vc))
+                       ((delay-goal (list va vb vc) check) s))
+                      ((not (set=? (set-union va vb) vc))
+                       (succeed s))
+                      (else '()))))))
+        check))
 
     (define (subseteqo b p)
-      (lambda (s)
-        (let ((vb (minikanren-deep-walk b s)) (vp (minikanren-deep-walk p s)))
-          (if (and (set-object? vb) (set-object? vp) (set-subset? vb vp))
-              (succeed s)
-              '()))))
+      (letrec ((check
+                (lambda (s)
+                  (let ((vb (minikanren-deep-walk b s)) (vp (minikanren-deep-walk p s)))
+                    (cond
+                      ((or (and (not (var? vb)) (not (set-object? vb)))
+                           (and (not (var? vp)) (not (set-object? vp))))
+                       '())
+                      ((or (var? vb) (var? vp))
+                       ((delay-goal (list vb vp) check) s))
+                      ((set-subset? vb vp)
+                       (succeed s))
+                      (else '()))))))
+        check))
 
     (define (subseto b p)
-      (lambda (s)
-        (let ((vb (minikanren-deep-walk b s)) (vp (minikanren-deep-walk p s)))
-          (if (and (set-object? vb) (set-object? vp)
-                   (set-subset? vb vp) (not (set=? vb vp)))
-              (succeed s)
-              '()))))
+      (letrec ((check
+                (lambda (s)
+                  (let ((vb (minikanren-deep-walk b s)) (vp (minikanren-deep-walk p s)))
+                    (cond
+                      ((or (and (not (var? vb)) (not (set-object? vb)))
+                           (and (not (var? vp)) (not (set-object? vp))))
+                       '())
+                      ((or (var? vb) (var? vp))
+                       ((delay-goal (list vb vp) check) s))
+                      ((and (set-subset? vb vp) (not (set=? vb vp)))
+                       (succeed s))
+                      (else '()))))))
+        check))
 
     (define (subtracto l o w)
-      (lambda (s)
-        (let ((vl (minikanren-deep-walk l s))
-              (vo (minikanren-deep-walk o s))
-              (vw (minikanren-deep-walk w s)))
-          (cond
-            ((and (set-object? vl) (set-object? vo) (set-object? vw))
-             (if (set=? (set-difference vl vo) vw) (succeed s) '()))
-            ((and (set-object? vl) (set-object? vo) (var? vw))
-             ((== w (set-difference vl vo)) s))
-            (else '())))))
+      (letrec ((check
+                (lambda (s)
+                  (let ((vl (minikanren-deep-walk l s))
+                        (vo (minikanren-deep-walk o s))
+                        (vw (minikanren-deep-walk w s)))
+                    (cond
+                      ((or (and (not (var? vl)) (not (set-object? vl)))
+                           (and (not (var? vo)) (not (set-object? vo)))
+                           (and (not (var? vw)) (not (set-object? vw))))
+                       '())
+                      ((and (set-object? vl) (set-object? vo) (set-object? vw))
+                       (if (set=? (set-difference vl vo) vw) (succeed s) '()))
+                      ((and (set-object? vl) (set-object? vo) (var? vw))
+                       ((== w (set-difference vl vo)) s))
+                      (else ((delay-goal (list vl vo vw) check) s)))))))
+        check))
 
     ;; Association-list constraints (paper's listo, freeo, lookupo).
     (define (listo l)
