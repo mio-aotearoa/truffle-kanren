@@ -129,13 +129,18 @@ unit_tests(
     # The files that these read as resources.
     resources = {
         "PrimitiveRegistryTest": ["scheme/test/primitives.txt"],
+        "RustMiniKanrenAotTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenTest": [":rust_minikanren_fixture"],
         "StackTraceTest": glob(["traces/**"]),
         "SuiteReadSyntaxTest": glob(["r7rs/**"]),
         "SyntaxRulesTest": glob(["r7rs/**"]),
     },
-    # SyntaxRulesTest reads chibi's section 4.3 with SuiteReadSyntaxTest's helper.
-    extra_srcs = {"SyntaxRulesTest": ["scheme/test/SuiteReadSyntaxTest.java"]},
+    extra_srcs = {
+        "RustMiniKanrenAotTest": ["scheme/test/RustMiniKanrenFixture.java"],
+        "RustMiniKanrenTest": ["scheme/test/RustMiniKanrenFixture.java"],
+        # SyntaxRulesTest reads chibi's section 4.3 with SuiteReadSyntaxTest's helper.
+        "SyntaxRulesTest": ["scheme/test/SuiteReadSyntaxTest.java"],
+    },
     support = "test_support",
     tests = glob([
         "scheme/test/*Test.java",
