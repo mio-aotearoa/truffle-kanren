@@ -158,4 +158,27 @@ public class RustMiniKanrenTest extends RustMiniKanrenFixture {
                         () -> query.execute("enum Collision { First, Second = 0 } fn main() { 42 }"));
         assertTrue(error.getMessage(), error.getMessage().contains("rust: duplicate enum discriminant"));
     }
+
+    @Test
+    public void constantsResolveInTheDeclarationScope() {
+        evaluate("(tuple 42 100)", """
+                        const BIAS: i32 = 2;
+                        struct S;
+                        impl S { const VALUE: i32 = BIAS; }
+                        impl S { const VALUES: [i32; 2] = [40, S::VALUE]; }
+                        fn main() {
+                            const BIAS: i32 = 100;
+                            const RESULT: i32 = S::VALUES[0] + S::VALUES[1];
+                            (RESULT, BIAS)
+                        }
+                        """);
+        assertEquals("()", query.execute("fn main() { let x = 42; const VALUE: i32 = x; VALUE }").toString());
+        assertEquals("()", query.execute("const BAD: [u8; 2] = [1]; fn main() { BAD }").toString());
+        PolyglotException cycle = assertThrows(PolyglotException.class,
+                        () -> query.execute("const A: i32 = B; const B: i32 = A; fn main() { A }"));
+        assertTrue(cycle.getMessage(), cycle.getMessage().contains("rust: cyclic constant initializer"));
+        PolyglotException error = assertThrows(PolyglotException.class,
+                        () -> query.execute("struct S; impl S { fn value() -> i32 { 42 } } fn main() { 1 }"));
+        assertTrue(error.getMessage(), error.getMessage().contains("rust: expected associated const"));
+    }
 }

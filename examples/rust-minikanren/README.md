@@ -13,6 +13,14 @@ Boolean expressions support `&&`, `||`, and `!`, with short-circuit evaluation.
 The lexer skips line comments and nested block comments.
 Named functions can call themselves or other functions declared in their
 scope, including declarations after `main` or later in the same block.
+Initialized `const` items can hold integers or fixed arrays of integers or
+enum values with literal lengths. The initializer can use literals, constant
+paths, arithmetic, integer casts, and indexing. It runs in its declaration
+scope, independently of local variables and the caller's store. A struct or
+enum can declare associated constants in an `impl` block in the same item
+scope. Use `Type::CONST` to access them. [Rust constant items](https://doc.rust-lang.org/reference/items/constant-items.html) ·
+[Inherent implementations](https://doc.rust-lang.org/reference/items/implementations.html#inherent-implementations)
+
 Closures such as `|x| x + offset` and `|| offset` capture local bindings
 lexically. Fixed arrays apply `.map` to each element in order and return an
 array of the same length. [Rust closures](https://doc.rust-lang.org/reference/expressions/closure-expr.html) ·
@@ -36,9 +44,11 @@ The test suite evaluates Bun's section alignment helper and translations
 of the section byte count and record count conversions in `plan_sections`.
 An array `map` fixture also advances the running offset between sections and
 uses the captured offset after the map to compute the final aligned size.
-The `ProgramList` case casts variants from Bun's generated enum to section indexes.
+The layout constants case computes the 264-byte header size from `Header::WORDS`
+and casts variants from Bun's generated `ProgramList::ALL` array to section indexes.
 [Bun's AOT emitter layout](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L135-L160) ·
-[Section indexes](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L60-L61)
+[Section indexes](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L60-L61) ·
+[Header-size constant](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L14)
 
 The interpreter checks `u64` bounds at function parameters and returns, and
 implements `u64`'s `saturating_add` and `saturating_mul` methods. Casts with

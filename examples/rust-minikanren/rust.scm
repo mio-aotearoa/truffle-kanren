@@ -12,7 +12,7 @@
 ;;   (method RECEIVER NAME ARGS), (cast EXPR TYPE), (try-from EXPR TYPE), (u64 EXPR),
 ;;   (ref EXPR), (deref EXPR),
 ;;   (struct NAME ((FIELD EXPR) ...)), (field STRUCT FIELD),
-;;   (variant ENUM VARIANT EXPRS),
+;;   (path TYPE MEMBER), (variant ENUM VARIANT EXPRS),
 ;;   (match EXPR (pattern BODY) ...), where patterns are (int N), (bool B),
 ;;   (tuple PATTERNS), (variant ENUM VARIANT PATTERNS), or (wildcard).
 ;;
@@ -47,7 +47,10 @@
               (let* ((scope (cdar env))
                      (definition (assq known (car scope))))
                 (if definition
-                    (cons known (cons 'function (cons scope (cdr definition))))
+                    (cons known
+                          (if (eq? (cadr definition) 'const)
+                              (list 'constant scope definition)
+                              (cons 'function (cons scope (cdr definition)))))
                     (loop (cdr env)))))
              ((eqv? known (walk (caar env) s)) (car env))
              (else (loop (cdr env))))))))
@@ -68,6 +71,8 @@
         ((rust-location? bound)
          (let ((entry (assv (cdr bound) (cdr (walk store s)))))
            (if entry ((== value (cdr entry)) s) '())))
+        ((and (pair? bound) (eq? (car bound) 'constant))
+         ((rust-constant-goal (caddr bound) (cadr bound) env value) s))
         (else ((== value bound) s))))))
 
 (define (rust-extend name value env)
@@ -113,6 +118,25 @@
       ((== result (if discriminant
                       (list 'variant enum variant fields discriminant)
                       (list 'variant enum variant fields))) s))))
+
+(define (rust-type-declaration name items)
+  (or (assoc (list 'enum name) items) (assoc (list 'struct name) items)))
+
+(define (rust-path-goal type member env value)
+  (lambda (s)
+    (let ((name (walk type s)) (member (walk member s)) (scope (assv #f env)))
+      (let lookup ((scope (if scope (cdr scope) '())))
+        (if (null? scope)
+            '()
+            (let* ((items (car scope)) (declaration (rust-type-declaration name items)))
+              (if declaration
+                  (let ((constant (assoc (list 'associated-const name member) items)))
+                    (cond
+                      ((and (eq? (caar declaration) 'enum) (assq member (caddr declaration)))
+                       ((rust-variant-goal name member '() env value) s))
+                      (constant ((rust-constant-goal constant scope env value) s))
+                      (else '())))
+                  (lookup (cdr scope)))))))))
 
 (define (rust-write-binding name env value store-in store-out)
   (lambda (s)
@@ -461,6 +485,40 @@
     (hole (list hole))
     (else '())))
 
+(define (rust-constant-element? type value)
+  (let ((integer (assq type rust-integer-types)))
+    (if integer
+        (and (exact-integer? value)
+             (let* ((signed? (caddr integer))
+                    (limit (expt 2 (if signed? (- (cadr integer) 1) (cadr integer)))))
+               (and (<= (if signed? (- limit) 0) value) (< value limit))))
+        (and (pair? value) (eq? (car value) 'variant) (eq? (cadr value) type)))))
+
+(define (rust-constant-result-goal type value)
+  (lambda (s)
+    (let ((known (rust-walk-term value s)))
+      (if (if (pair? type)
+              (and (pair? known) (eq? (car known) 'array)
+                   (= (length (cdr known)) (caddr type))
+                   (let elements-fit? ((elements (cdr known)))
+                     (or (null? elements)
+                         (and (rust-constant-element? (cadr type) (car elements))
+                              (elements-fit? (cdr elements))))))
+              (rust-constant-element? type known))
+          ((== #t #t) s)
+          '()))))
+
+(define (rust-constant-goal definition scope caller-env value)
+  (let* ((active (assq 'rust:active-constants caller-env))
+         (stack (if active (cdr active) '()))
+         (frame (cons (car definition) scope)))
+    (when (member frame stack)
+      (error "rust: cyclic constant initializer" (car definition)))
+    (let ((env (rust-extend 'rust:active-constants (cons frame stack)
+                            (rust-function-environment scope #f))))
+      (conj (rust-eval (cadddr definition) env value)
+            (rust-constant-result-goal (caddr definition) value)))))
+
 (define (rust-program-goal definitions body env value store-in store-out)
   (lambda (s)
     (let ((items (walk definitions s))
@@ -610,6 +668,9 @@
     ((struct name fields) (fresh (field-values)
        (rust-eval-fields fields env field-values store-in store-out)
        (== value (list 'record name field-values))))
+    ((path type member)
+       (rust-path-goal type member env value)
+       (== store-in store-out))
     ((variant enum-name variant-name args) (fresh (field-values)
        (rust-eval-list args env field-values store-in store-out)
        (rust-variant-goal enum-name variant-name field-values env value)))
@@ -663,6 +724,15 @@
 (define (rust-run ast)
   (let ((answers (rust-run-answers ast)))
     (if (null? answers) #f (car (car answers)))))
+
+(define (rust-constant-expression? expr)
+  (case (car expr)
+    ((int var path) #t)
+    ((neg cast) (rust-constant-expression? (cadr expr)))
+    ((add sub mul div index)
+     (and (rust-constant-expression? (cadr expr)) (rust-constant-expression? (caddr expr))))
+    ((array) (not (memq #f (map rust-constant-expression? (cadr expr)))))
+    (else #f)))
 
 ;; ---------------------------------------------------------------------------
 ;; Source parser for the executable Rust subset
@@ -912,10 +982,10 @@
                           (variant-loop (if (eq? (car rest) 'comma) (cdr rest) rest)
                                         (cons (cons variant discriminant) variants)
                                         (+ discriminant 1) kind (or explicit? has-explicit?)))))))))
-           (add-enum
+           (add-type
             (lambda (definition definitions)
-              (if (assoc (car definition) definitions)
-                  (error "rust: duplicate enum" (cadar definition))
+              (if (rust-type-declaration (cadar definition) definitions)
+                  (error "rust: duplicate type" (cadar definition))
                   (cons definition definitions))))
            (parse-variant-constructor
             (lambda (ts)
@@ -924,7 +994,7 @@
                      (variant-name (car after-scope))
                      (rest (cdr after-scope)))
                 (if (not (eq? (car rest) 'lparen))
-                    (cons (list 'variant enum-name variant-name '()) rest)
+                    (cons (list 'path enum-name variant-name) rest)
                     (let arg-loop ((ts (cdr rest)) (args '()))
                       (if (eq? (car ts) 'rparen)
                           (cons (list 'variant enum-name variant-name
@@ -951,24 +1021,81 @@
                                 (expect (cdr next) 'rbracket))))))))
            (parse-struct-declaration
             (lambda (ts)
-              (let ((name (cadr ts)))
-                (if (not (symbol? name))
-                    (error "rust: expected struct name" name)
-                    (let loop ((ts (expect (cddr ts) 'lbrace)))
+              (let* ((name (cadr ts)) (tail (cddr ts)) (definition (list (list 'struct name))))
+                (unless (symbol? name) (error "rust: expected struct name" name))
+                (if (eq? (car tail) 'semi)
+                    (cons definition (cdr tail))
+                    (let loop ((ts (expect tail 'lbrace)))
                       (if (eq? (car ts) 'rbrace)
-                          (cdr ts)
-                          (let* ((field (car ts))
-                                 (after-field (expect (cdr ts) 'colon))
-                                 (after-type
-                                  (if (symbol? (car after-field))
-                                      (cdr after-field)
-                                      (error "rust: expected struct field type"
-                                             (car after-field)))))
-                            (if (not (symbol? field))
-                                (error "rust: expected struct field" field)
-                                (loop (if (eq? (car after-type) 'comma)
-                                          (cdr after-type)
-                                          after-type))))))))))
+                          (cons definition (cdr ts))
+                          (let* ((field (car ts)) (after-field (expect (cdr ts) 'colon)))
+                            (unless (symbol? field) (error "rust: expected struct field" field))
+                            (unless (symbol? (car after-field))
+                              (error "rust: expected struct field type" (car after-field)))
+                            (let ((after-type (cdr after-field)))
+                              (loop (if (eq? (car after-type) 'comma)
+                                        (cdr after-type)
+                                        after-type))))))))))
+           (const-declaration?
+            (lambda (ts)
+              (or (eq? (car ts) 'const) (and (eq? (car ts) 'pub) (eq? (cadr ts) 'const)))))
+           (parse-const-type
+            (lambda (ts)
+              (cond
+                ((assq (car ts) rust-integer-types) ts)
+                ((eq? (car ts) 'lbracket)
+                 (let* ((element (cadr ts)) (after-semi (expect (cddr ts) 'semi))
+                        (length (car after-semi)))
+                   (unless (and (symbol? element) (pair? length) (eq? (car length) 'num))
+                     (error "rust: expected constant array element type and literal length"))
+                   (cons (list 'array element (cadr length)) (expect (cdr after-semi) 'rbracket))))
+                (else (error "rust: expected integer or fixed-array const type" (car ts))))))
+           (parse-const-declaration
+            (lambda (ts)
+              (let* ((ts (if (eq? (car ts) 'pub) (cdr ts) ts))
+                     (name (cadr ts))
+                     (type (parse-const-type (expect (cddr ts) 'colon)))
+                     (initializer (parse-expr (expect (cdr type) 'assign))))
+                (unless (and (symbol? name) (not (eq? name '_)))
+                  (error "rust: expected constant name" name))
+                (unless (rust-constant-expression? (car initializer))
+                  (error "rust: unsupported constant initializer" name))
+                (cons (list name 'const (car type) (car initializer)) (expect (cdr initializer) 'semi)))))
+           (add-constant
+            (lambda (definition definitions)
+              (if (assoc (car definition) definitions)
+                  (error "rust: duplicate constant" (car definition))
+                  (cons definition definitions))))
+           (parse-impl-declaration
+            (lambda (ts definitions)
+              (let* ((type (cadr ts)) (impl (list 'impl type)))
+                (unless (symbol? type) (error "rust: expected inherent impl type" type))
+                (let loop ((ts (expect (cddr ts) 'lbrace))
+                           (definitions (if (assoc impl definitions) definitions (cons (list impl) definitions))))
+                  (cond
+                    ((eq? (car ts) 'rbrace) (cons definitions (cdr ts)))
+                    ((const-declaration? ts)
+                     (let* ((declaration (parse-const-declaration ts))
+                            (definition (car declaration))
+                            (associated (cons (list 'associated-const type (car definition)) (cdr definition))))
+                       (loop (cdr declaration) (add-constant associated definitions))))
+                    (else (error "rust: expected associated const" (car ts))))))))
+           (parse-item
+            (lambda (ts definitions)
+              (cond
+                ((function-declaration? ts)
+                 (let ((declaration (parse-function-declaration ts)))
+                   (cons (add-function (car declaration) definitions) (cdr declaration))))
+                ((memq (car ts) '(enum struct))
+                 (let ((declaration (if (eq? (car ts) 'enum)
+                                        (parse-enum-declaration ts)
+                                        (parse-struct-declaration ts))))
+                   (cons (add-type (car declaration) definitions) (cdr declaration))))
+                ((const-declaration? ts)
+                 (let ((declaration (parse-const-declaration ts)))
+                   (cons (add-constant (car declaration) definitions) (cdr declaration))))
+                ((eq? (car ts) 'impl) (parse-impl-declaration ts definitions))
+                (else #f))))
            (parse-struct-literal
             (lambda (name ts)
               (let loop ((ts (expect (cdr ts) 'lbrace)) (fields '()))
@@ -1167,15 +1294,25 @@
                       (let ((rhs (parse-expr (cddr r))))
                         (cons (list 'assign (cadr target) (car rhs)) (cdr rhs))))
                     r))))
-           (with-functions
+           (with-items
             (lambda (definitions body)
-              (if (null? definitions) body (list 'program definitions body))))
+              (if (null? definitions)
+                  body
+                  (begin
+                    (for-each
+                     (lambda (definition)
+                       (let ((key (car definition)))
+                         (when (and (pair? key) (eq? (car key) 'impl)
+                                    (not (rust-type-declaration (cadr key) definitions)))
+                           (error "rust: impl requires a type declaration in the same scope" (cadr key)))))
+                     definitions)
+                    (list 'program definitions body)))))
            (block-body
             (lambda (statements result definitions)
               (let loop ((statements statements) (expressions (list result)))
                 (cond
                   ((null? statements)
-                   (with-functions definitions (list 'block expressions)))
+                   (with-items definitions (list 'block expressions)))
                   ((memq (caar statements) '(let let-mut))
                    (let ((binding (car statements)))
                      (loop (cdr statements)
@@ -1223,14 +1360,8 @@
                 (cond
                   ((eq? (car ts) 'rbrace)
                    (cons (block-body statements '(block ()) definitions) (cdr ts)))
-                  ((function-declaration? ts)
-                   (let ((declaration (parse-function-declaration ts)))
-                     (loop (cdr declaration) statements
-                           (add-function (car declaration) definitions))))
-                  ((eq? (car ts) 'enum)
-                   (let ((declaration (parse-enum-declaration ts)))
-                     (loop (cdr declaration) statements
-                           (add-enum (car declaration) definitions))))
+                  ((parse-item ts definitions)
+                   => (lambda (item) (loop (cdr item) statements (car item))))
                   ((eq? (car ts) 'let)
                    (let ((statement (parse-let-statement ts return-allowed?)))
                      (loop (cdr statement) (cons (car statement) statements) definitions)))
@@ -1247,25 +1378,20 @@
             (lambda (ts)
               (let loop ((ts ts) (definitions '()))
                 (cond
-                  ((eq? (car ts) 'struct)
-                   (loop (parse-struct-declaration ts) definitions))
-                  ((eq? (car ts) 'enum)
-                   (let ((declaration (parse-enum-declaration ts)))
-                     (loop (cdr declaration) (add-enum (car declaration) definitions))))
-                  ((function-declaration? ts)
-                   (let ((declaration (parse-function-declaration ts)))
-                     (loop (cdr declaration) (add-function (car declaration) definitions))))
+                  ((parse-item ts definitions)
+                   => (lambda (item) (loop (cdr item) (car item))))
                   ((and (eq? (car ts) 'eof) (pair? definitions))
                    (let ((main (assq 'main definitions)))
-                     (unless main (error "rust: missing main"))
+                     (unless (and main (not (eq? (cadr main) 'const)))
+                       (error "rust: missing main"))
                      (unless (null? (cadr main)) (error "rust: main takes no arguments"))
-                     (list 'program definitions '(call (var main) ()))))
+                     (with-items definitions '(call (var main) ()))))
                   (else
                    (when (assq 'main definitions)
                      (error "rust: trailing tokens after function declarations" ts))
                    (let ((r (parse-expr ts)))
                      (expect (cdr r) 'eof)
-                     (with-functions definitions (car r)))))))))
+                     (with-items definitions (car r)))))))))
     (parse-program (rust-tokenize source))))
 
 (define (rust-run-source source)

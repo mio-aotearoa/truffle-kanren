@@ -129,9 +129,12 @@ public class RustMiniKanrenAotTest extends RustMiniKanrenFixture {
     }
 
     @Test
-    public void bunAotProgramListDiscriminants() {
+    public void bunAotLayoutConstants() {
         // ProgramList generated from Bun's pinned AOT schema, with attributes omitted.
-        evaluate("(array 0 1 13)", """
+        evaluate("(tuple 264 31 0 1 13)", """
+                        struct Header;
+                        impl Header { pub const WORDS: usize = 66; }
+                        const HEADER_SIZE_IN_BYTES: usize = Header::WORDS * 4;
                         enum ProgramList {
                             Bytes = 0, Words = 1, Strings = 2, PropertyKeys = 3, Types = 4,
                             ClassParts = 5, TypeSites = 6, DeclaredTypes = 7, ExpectedResults = 8,
@@ -143,10 +146,27 @@ public class RustMiniKanrenAotTest extends RustMiniKanrenFixture {
                             Data = 26, Entries = 27, HostReads = 28, RuntimeFunctions = 29,
                             WebAssemblyModules = 30,
                         }
+                        impl ProgramList {
+                            pub const COUNT: usize = 31;
+                            pub const ALL: [ProgramList; 31] = [
+                                ProgramList::Bytes, ProgramList::Words, ProgramList::Strings,
+                                ProgramList::PropertyKeys, ProgramList::Types, ProgramList::ClassParts,
+                                ProgramList::TypeSites, ProgramList::DeclaredTypes, ProgramList::ExpectedResults,
+                                ProgramList::Layouts, ProgramList::Fields, ProgramList::StaticFields,
+                                ProgramList::Variables, ProgramList::Modules, ProgramList::ModuleRequests,
+                                ProgramList::ModuleExports, ProgramList::SyntheticExports, ProgramList::RequiredNames,
+                                ProgramList::ColumnAdjustments, ProgramList::ModuleFailures, ProgramList::EvalScopes,
+                                ProgramList::EvalBindings, ProgramList::Functions, ProgramList::Code,
+                                ProgramList::DataNodes, ProgramList::DataMembers, ProgramList::Data,
+                                ProgramList::Entries, ProgramList::HostReads, ProgramList::RuntimeFunctions,
+                                ProgramList::WebAssemblyModules,
+                            ];
+                        }
                         fn section_slot(list: ProgramList) -> usize { list as usize }
                         fn main() {
-                            [ProgramList::Bytes, ProgramList::Words, ProgramList::Modules]
-                                .map(|list| section_slot(list))
+                            let lists = ProgramList::ALL;
+                            (HEADER_SIZE_IN_BYTES, ProgramList::COUNT,
+                             section_slot(lists[0]), section_slot(lists[1]), section_slot(lists[13]))
                         }
                         """);
     }
