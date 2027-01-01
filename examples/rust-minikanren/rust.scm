@@ -9,7 +9,8 @@
 ;;   (match EXPR (pattern BODY) ...), where patterns are (int N), (bool B),
 ;;   (tuple PATTERNS), or (wildcard).
 ;;
-;; This is an interpreter for expression-level Rust syntax. It models immutable let
+;; This is a relational interpreter for expression-level Rust syntax. rust-eval is a relation over
+;; expression, environment and value. It models immutable let
 ;; bindings, references as explicit values, closures, tuples, and match selection. Rust's
 ;; borrow checker, traits, macros, modules, and unsafe operations are outside this subset.
 
@@ -393,6 +394,11 @@
 (define (rust-run-source source)
   (rust-run (rust-parse source)))
 
+;; Run the same relation backward by fixing the result and searching for an AST.
+(define (rust-synthesize-value value)
+  (let ((answers (run 1 (expr) (rust-eval expr '() value))))
+    (if (null? answers) #f (car (car answers)))))
+
 ;; Demo: let bindings, closure calls, tuples, references and match.
 (define rust-demo
   '(block
@@ -409,4 +415,8 @@
 
 (display "rust source result: ")
 (write (rust-run-source "fn main() { let answer = 20 + 22; answer }"))
+(newline)
+
+(display "rust synthesized AST: ")
+(write (rust-synthesize-value 42))
 (newline)

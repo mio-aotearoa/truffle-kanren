@@ -19,5 +19,8 @@ bazel-bin/scheme examples/rust-minikanren/rust.scm
 The parser fixture is `source-demo.rs`. The interpreter's source entry point is
 `(rust-run-source source)`.
 
+The evaluator is relational in both directions. `(rust-synthesize-value 42)`
+holds the result fixed and searches for an expression AST that evaluates to it.
+
 The C++ directory contains a small host-language counterpart for comparing
 source execution. Neither implementation invokes an external Bun process.
