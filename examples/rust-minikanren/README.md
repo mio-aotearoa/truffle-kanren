@@ -26,3 +26,12 @@ holds the result fixed and searches for an expression AST that evaluates to it.
 
 The C++ directory contains a small host-language counterpart for comparing
 source execution. Neither implementation invokes an external Bun process.
+
+Source-level backward execution uses `_` as a logic hole:
+
+```scheme
+(rust-infer-source-input
+  "fn main() { let twice = fn(x) { x + x }; twice(_) }"
+  42)
+;; => 21
+```

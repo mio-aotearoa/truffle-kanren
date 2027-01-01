@@ -147,6 +147,7 @@
   (conde
     ((fresh (n) (== expr (list 'int n)) (== value n)))
     ((fresh (b) (== expr (list 'bool b)) (== value b)))
+    ((== expr '(hole)) (rust-lookup 'rust-hole env value))
     ((fresh (name) (== expr (list 'var name)) (rust-lookup name env value)))
     ((fresh (a b av bv)
        (== expr (list 'add a b))
@@ -323,7 +324,8 @@
                                               (error "rust: expected parameter" name))))))
                           (body (parse-block (cdr params))))
                      (cons (list 'fn (car params) (car body)) (cdr body))))
-                  ((symbol? t) (cons (list 'var t) (cdr ts)))
+                  ((symbol? t)
+                   (cons (if (eq? t '_) (list 'hole) (list 'var t)) (cdr ts)))
                   (else (error "rust: expected expression" t))))))
            (parse-postfix
             (lambda (ts)
@@ -420,6 +422,14 @@
              (rust-eval expr '() output)))))
     (if (null? answers) #f (car (car answers)))))
 
+(define (rust-infer-source-input source output)
+  (let ((answers
+         (run 1 (input)
+           (fresh (expr)
+             (== expr (rust-parse source))
+             (rust-eval expr (list (cons 'rust-hole input)) output)))))
+    (if (null? answers) #f (car (car answers)))))
+
 ;; Demo: let bindings, closure calls, tuples, references and match.
 (define rust-demo
   '(block
@@ -444,4 +454,10 @@
 
 (display "rust inferred fn(x) input for 42: ")
 (write (rust-infer-double-input 42))
+(newline)
+
+(display "rust inferred source hole for 42: ")
+(write (rust-infer-source-input
+        "fn main() { let twice = fn(x) { x + x }; twice(_) }"
+        42))
 (newline)
