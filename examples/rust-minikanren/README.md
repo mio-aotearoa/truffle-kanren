@@ -4,13 +4,18 @@
 repository's `(minikanren)` engine. It tokenizes and parses the supported
 source syntax, then evaluates the resulting AST through relational goals.
 
-The current source syntax includes integer and boolean literals, variables,
+The current source syntax includes integer, boolean and string literals, variables,
 arithmetic, equality, `let`, `if`, blocks, typed `struct` declarations, struct
 literals, `enum` declarations with unit or tuple variants, `Enum::Variant`
 constructors, field access, arrays and indexing, tuples, references, closures,
 calls, and match patterns. Integer division truncates toward zero.
 Boolean expressions support `&&`, `||`, and `!`, with short-circuit evaluation.
-The lexer skips line comments and nested block comments.
+The lexer skips line comments and nested block comments. Double-quoted strings
+accept Unicode text, line breaks and the escapes `\"`, `\'`, `\\`, `\n`, `\r`,
+`\t` and `\0`. CRLF line breaks become LF. Raw strings, byte strings, hex and
+Unicode escapes, and string continuation escapes are outside this subset.
+[Rust string literals](https://doc.rust-lang.org/reference/expressions/literal-expr.html#string-literal-expressions)
+
 Named functions can call themselves or other functions declared in their
 scope, including declarations after `main` or later in the same block.
 Initialized `const` items can hold integers or fixed arrays of integers or
@@ -71,6 +76,12 @@ evaluated integer fits. It returns `Result::Ok(value)` for a representable
 value and `Result::Err` with an opaque `TryFromIntError` payload otherwise.
 Both variants work with the existing qualified `match` patterns.
 [Rust `TryFrom`](https://doc.rust-lang.org/std/convert/trait.TryFrom.html)
+
+A call to `.expect(message)` on a `Result` evaluates the receiver and then the
+string message.
+It returns the payload of `Result::Ok` and produces no answer for `Result::Err`,
+whose Rust behavior is a panic.
+[Rust `Result::expect`](https://doc.rust-lang.org/std/result/enum.Result.html#method.expect)
 
 Executing the full compiler requires crate and module loading, a Rust type
 and memory model, and the JavaScriptCore backend.
