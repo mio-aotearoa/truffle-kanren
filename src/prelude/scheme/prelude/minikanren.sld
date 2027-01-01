@@ -26,21 +26,32 @@
     ;; Fair n-ary interleaving (concurrentKanren's disj_conc, cooperatively): a round-robin
     ;; queue of branches, each branch forced only when its turn comes, so recursive goals stay
     ;; lazy and every branch gets one answer per round.
+    ;; A two-list queue avoids copying every waiting branch on each round.
+    (define (queue-empty) (cons '() '()))
+    (define (queue-normalize q)
+      (if (null? (car q)) (cons (reverse (cdr q)) '()) q))
+    (define (queue-push q item) (cons (car q) (cons item (cdr q))))
+    (define (queue-pop q)
+      (let ((q (queue-normalize q)))
+        (cons (car (car q)) (cons (cdr (car q)) (cdr q)))))
+
     (define (s-interleave-thunks branches)
-      (let step ((queue branches))
-        (if (null? queue)
+      (let step ((queue (let loop ((xs branches) (q (queue-empty)))
+                          (if (null? xs) q
+                              (loop (cdr xs) (queue-push q (car xs)))))))
+        (if (and (null? (car queue)) (null? (cdr queue)))
             '()
-            (let* ((item (car queue))
-                   (stream (if (and (pair? item) (eq? (caar queue) 'pending))
-                               ((cdr item))
-                               item))
-                   (rest (cdr queue)))
+            (let* ((item+rest (queue-pop queue))
+                   (item (car item+rest))
+                   (rest (cdr item+rest))
+                   (stream (if (and (pair? item) (eq? (car item) 'pending))
+                               ((cdr item)) item)))
               (if (s-null? stream)
                   (step rest)
                   (s-cons (s-car stream)
                           (lambda ()
-                            (step (append rest
-                                          (list (cons 'pending (cdr stream))))))))))))
+                            (step (queue-push rest
+                                              (cons 'pending (cdr stream))))))))))))
 
     (define (s-take n s)
       (if (or (and n (= n 0)) (s-null? s))
