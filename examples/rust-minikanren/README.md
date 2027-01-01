@@ -12,6 +12,7 @@ return types, and an optional `fn main` wrapper. Array literals and indexing are
 also supported, along with unary numeric negation. The relational AST
 evaluator includes tuples, references, closures, calls, and match patterns.
 The comparison operators include `==`, `!=`, `<`, `<=`, `>`, and `>=`.
+Boolean expressions support `&&`, `||`, and `!`.
 
 Run the checked-in source fixture with the Scheme launcher after building it:
 

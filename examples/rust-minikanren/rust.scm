@@ -6,6 +6,7 @@
 ;;   (eq A B), (lt A B), (if C T F), (let NAME RHS BODY),
 ;;   (block EXPRS), (tuple EXPRS), (index TUPLE INDEX),
 ;;   (array EXPRS),
+;;   (and A B), (or A B), (not A),
 ;;   (fn PARAMS BODY), (call FN ARGS), (ref EXPR), (deref EXPR),
 ;;   (struct NAME ((FIELD EXPR) ...)), (field STRUCT FIELD),
 ;;   (variant ENUM VARIANT EXPRS),
@@ -126,6 +127,23 @@
          (let ((s2 (unify value (- known-result) s)))
            (if s2 (list s2) '())))
         (else '())))))
+
+(define (rust-boolean-goal op left right result)
+  (lambda (s)
+    (let ((a (walk left s)) (b (walk right s)))
+      (if (and (boolean? a) (boolean? b))
+          (let* ((value (if (eq? op 'and) (and a b) (or a b)))
+                 (s2 (unify result value s)))
+            (if s2 (list s2) '()))
+          '()))))
+
+(define (rust-not-goal operand result)
+  (lambda (s)
+    (let ((value (walk operand s)))
+      (if (boolean? value)
+          (let ((s2 (unify result (not value) s)))
+            (if s2 (list s2) '()))
+          '()))))
 
 (define (rust-compare-goal op left right result)
   (lambda (s)
@@ -277,6 +295,20 @@
        (== expr (list 'neg inner))
        (rust-eval inner env iv)
        (rust-neg-goal iv value)))
+    ((fresh (a b av bv)
+       (== expr (list 'and a b))
+       (rust-eval a env av)
+       (rust-eval b env bv)
+       (rust-boolean-goal 'and av bv value)))
+    ((fresh (a b av bv)
+       (== expr (list 'or a b))
+       (rust-eval a env av)
+       (rust-eval b env bv)
+       (rust-boolean-goal 'or av bv value)))
+    ((fresh (inner iv)
+       (== expr (list 'not inner))
+       (rust-eval inner env iv)
+       (rust-not-goal iv value)))
     ((fresh (a b av bv)
        (== expr (list 'eq a b))
        (rust-eval a env av)
@@ -437,6 +469,8 @@
            ((equal? two '(#\! #\=)) (loop (cddr cs) (cons 'ne acc)))
            ((equal? two '(#\< #\=)) (loop (cddr cs) (cons 'le acc)))
            ((equal? two '(#\> #\=)) (loop (cddr cs) (cons 'ge acc)))
+           ((equal? two '(#\& #\&)) (loop (cddr cs) (cons 'and acc)))
+           ((equal? two '(#\| #\|)) (loop (cddr cs) (cons 'or acc)))
            ((equal? two '(#\= #\>)) (loop (cddr cs) (cons 'arrow acc)))
            ((equal? two '(#\- #\>)) (loop (cddr cs) (cons 'arrow acc)))
            ((equal? two '(#\: #\:)) (loop (cddr cs) (cons 'scope acc)))
@@ -446,6 +480,7 @@
            ((char=? (car cs) #\<) (loop (cdr cs) (cons 'lt acc)))
            ((char=? (car cs) #\>) (loop (cdr cs) (cons 'gt acc)))
            ((char=? (car cs) #\&) (loop (cdr cs) (cons 'amp acc)))
+           ((char=? (car cs) #\!) (loop (cdr cs) (cons 'bang acc)))
            ((char=? (car cs) #\=) (loop (cdr cs) (cons 'assign acc)))
            ((char=? (car cs) #\() (loop (cdr cs) (cons 'lparen acc)))
            ((char=? (car cs) #\)) (loop (cdr cs) (cons 'rparen acc)))
@@ -736,6 +771,9 @@
                 ((eq? (car ts) 'minus)
                  (let ((r (parse-unary (cdr ts))))
                    (cons (list 'neg (car r)) (cdr r))))
+                ((eq? (car ts) 'bang)
+                 (let ((r (parse-unary (cdr ts))))
+                   (cons (list 'not (car r)) (cdr r))))
                 ((eq? (car ts) 'star)
                  (let ((r (parse-unary (cdr ts))))
                    (cons (list 'deref (car r)) (cdr r))))
@@ -758,13 +796,21 @@
                    (let ((r2 (parse-mul (cdr (cdr r)))))
                      (loop (cons (list 'sub (car r) (car r2)) (cdr r2)))))
                   (else r)))))
-           (parse-expr
+           (parse-comparison
             (lambda (ts)
               (let ((r (parse-add ts)))
                 (let ((op (car (cdr r))))
                   (if (memv op '(eq ne lt le gt ge))
                       (let ((r2 (parse-add (cdr (cdr r)))))
                         (cons (list op (car r) (car r2)) (cdr r2)))
+                      r)))))
+           (parse-expr
+            (lambda (ts)
+              (let loop ((r (parse-comparison ts)))
+                (let ((op (car (cdr r))))
+                  (if (or (eq? op 'and) (eq? op 'or))
+                      (let ((r2 (parse-comparison (cdr (cdr r)))))
+                        (loop (cons (list op (car r) (car r2)) (cdr r2))))
                       r)))))
            (parse-block
             (lambda (ts)
@@ -899,6 +945,10 @@
 
 (display "rust comparison result: ")
 (write (rust-run-source "fn main() { (1 != 2) == (3 >= 3) }"))
+(newline)
+
+(display "rust boolean logic result: ")
+(write (rust-run-source "fn main() { true && !false }"))
 (newline)
 
 (display "rust synthesized AST: ")
