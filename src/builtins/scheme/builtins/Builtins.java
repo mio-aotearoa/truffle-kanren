@@ -25,6 +25,7 @@ public final class Builtins implements BuiltinLibrary {
         all.addAll(IoPrimitives.primitives());
         all.addAll(EvalPrimitives.primitives());
         all.addAll(ProcessTimePrimitives.primitives());
+        all.addAll(MiniKanrenPrimitives.primitives());
         // Not an area: (graalvm polyglot)'s %-names (design.md D20).
         all.addAll(PolyglotPrimitives.primitives());
         // Not areas either: the SRFI groups' (docs/srfi.md, "Groups and order"; design.md D21).
