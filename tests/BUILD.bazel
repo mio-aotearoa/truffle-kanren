@@ -130,6 +130,7 @@ unit_tests(
     resources = {
         "PrimitiveRegistryTest": ["scheme/test/primitives.txt"],
         "RustMiniKanrenAotTest": [":rust_minikanren_fixture"],
+        "RustMiniKanrenLayoutTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenTest": [":rust_minikanren_fixture"],
         "StackTraceTest": glob(["traces/**"]),
         "SuiteReadSyntaxTest": glob(["r7rs/**"]),
@@ -137,6 +138,7 @@ unit_tests(
     },
     extra_srcs = {
         "RustMiniKanrenAotTest": ["scheme/test/RustMiniKanrenFixture.java"],
+        "RustMiniKanrenLayoutTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenTest": ["scheme/test/RustMiniKanrenFixture.java"],
         # SyntaxRulesTest reads chibi's section 4.3 with SuiteReadSyntaxTest's helper.
         "SyntaxRulesTest": ["scheme/test/SuiteReadSyntaxTest.java"],
