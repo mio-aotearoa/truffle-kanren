@@ -91,4 +91,27 @@ public class RustMiniKanrenAotTest extends RustMiniKanrenFixture {
                         fn main() { aligned_sections(16, 5) }
                         """);
     }
+
+    @Test
+    public void bunAotProgramListDiscriminants() {
+        // ProgramList generated from Bun's pinned AOT schema, with attributes omitted.
+        evaluate("(array 0 1 13)", """
+                        enum ProgramList {
+                            Bytes = 0, Words = 1, Strings = 2, PropertyKeys = 3, Types = 4,
+                            ClassParts = 5, TypeSites = 6, DeclaredTypes = 7, ExpectedResults = 8,
+                            Layouts = 9, Fields = 10, StaticFields = 11, Variables = 12,
+                            Modules = 13, ModuleRequests = 14, ModuleExports = 15,
+                            SyntheticExports = 16, RequiredNames = 17, ColumnAdjustments = 18,
+                            ModuleFailures = 19, EvalScopes = 20, EvalBindings = 21,
+                            Functions = 22, Code = 23, DataNodes = 24, DataMembers = 25,
+                            Data = 26, Entries = 27, HostReads = 28, RuntimeFunctions = 29,
+                            WebAssemblyModules = 30,
+                        }
+                        fn section_slot(list: ProgramList) -> usize { list as usize }
+                        fn main() {
+                            [ProgramList::Bytes, ProgramList::Words, ProgramList::Modules]
+                                .map(|list| section_slot(list))
+                        }
+                        """);
+    }
 }

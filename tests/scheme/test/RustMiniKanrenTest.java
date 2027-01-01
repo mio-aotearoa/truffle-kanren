@@ -130,4 +130,32 @@ public class RustMiniKanrenTest extends RustMiniKanrenFixture {
                         }
                         """).toString());
     }
+
+    @Test
+    public void fieldlessEnumCastsUseTheConstructorsLexicalScope() {
+        evaluate("(tuple (tuple 1 42) 254 -1 1 0)", """
+                        enum Kind { Zero, First, Negative = -2, Next, Wide = 257 }
+                        enum EmptyTuple { Empty(), Unit }
+                        fn main() {
+                            let outer = Kind::First;
+                            let pair = {
+                                fn make() -> Kind { Kind::First }
+                                let local = make();
+                                enum Kind { First = 42 }
+                                (outer as usize, local as usize)
+                            };
+                            let narrow = match Kind::Wide { Kind::Wide => Kind::Wide as u8, _ => 99 };
+                            (pair, Kind::Negative as u8, Kind::Next as i16, narrow, EmptyTuple::Empty() as u8)
+                        }
+                        """);
+    }
+
+    @Test
+    public void rejectsUnsupportedEnumCastsAndDuplicateDiscriminants() {
+        assertEquals("()", query.execute("enum Mixed { Unit, Data(i32) } fn main() { Mixed::Unit as usize }").toString());
+        assertEquals("()", query.execute("enum Mixed { Unit, Data(i32) } fn main() { Mixed::Data(42) as usize }").toString());
+        PolyglotException error = assertThrows(PolyglotException.class,
+                        () -> query.execute("enum Collision { First, Second = 0 } fn main() { 42 }"));
+        assertTrue(error.getMessage(), error.getMessage().contains("rust: duplicate enum discriminant"));
+    }
 }

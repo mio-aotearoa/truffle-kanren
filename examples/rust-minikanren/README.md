@@ -32,15 +32,24 @@ The test suite evaluates Bun's section alignment helper and translations
 of the section byte count and record count conversions in `plan_sections`.
 An array `map` fixture also advances the running offset between sections and
 uses the captured offset after the map to compute the final aligned size.
-[Bun's AOT emitter layout](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L135-L160)
+The `ProgramList` case casts variants from Bun's generated enum to section indexes.
+[Bun's AOT emitter layout](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L135-L160) ·
+[Section indexes](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L60-L61)
 
 The interpreter checks `u64` bounds at function parameters and returns, and
 implements `u64`'s `saturating_add` and `saturating_mul` methods. Casts with
-`as` take an exact integer operand and support signed and unsigned 8-, 16-,
-32-, 64-, and 128-bit targets. `usize` and `isize` use 64 bits. Division by
-zero and invalid `u64` boundary values produce no answer. Other type
+`as` take an exact integer or a fieldless enum value and support signed and
+unsigned 8-, 16-, 32-, 64-, and 128-bit targets. `usize` and `isize` use
+64 bits. Within a lexically scoped enum declaration, the first implicit
+discriminant is zero and each following implicit discriminant is one greater
+than its predecessor. Unit-only enums can also use explicit decimal integers
+with an optional leading `-`, within the `isize` range. The variant carries its
+discriminant from construction to cast. Enum representation attributes and
+struct-like variants are outside this subset. Division by zero and invalid
+`u64` boundary values produce no answer. Other type
 annotations are parsed as syntax, and ordinary integer arithmetic uses
 Scheme's exact integers. [Rust numeric casts](https://doc.rust-lang.org/reference/expressions/operator-expr.html#numeric-cast),
+[Rust enum casts](https://doc.rust-lang.org/reference/expressions/operator-expr.html#enum-cast),
 [Rust `u64` methods](https://doc.rust-lang.org/std/primitive.u64.html#method.saturating_mul).
 Executing the full compiler requires crate and module loading, a Rust type
 and memory model, and the JavaScriptCore backend.
