@@ -1,8 +1,10 @@
 package scheme.test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import org.graalvm.polyglot.PolyglotException;
 import org.junit.Test;
 
 /** Forward and backward execution through the checked-in relational Rust interpreter. */
@@ -90,5 +92,18 @@ public class RustMiniKanrenTest extends RustMiniKanrenFixture {
         assertTrue(query.execute("match (if !_ { 1 } else { 2 }) { 1 => 1, _ => 99 }", 99).asBoolean());
         assertEquals(99, query.execute("match _ { 1 => 1, x => x }", 99).asInt());
         assertEquals("#f", query.execute("match _ { 1 => 1, _ => 99 }", 99).toString());
+    }
+
+    @Test
+    public void commentsAreWhitespaceAndDivisionStillWorks() {
+        evaluate("42", """
+                        fn quotient() -> i32 {
+                            // Delimiters in a line comment are inert: /*
+                            84 /* outer /* nested */ still in outer */ / /**/ 2
+                        }
+                        fn main() { quotient() } // final comment
+                        """.stripTrailing());
+        PolyglotException error = assertThrows(PolyglotException.class, () -> query.execute("42 /* outer /* nested */"));
+        assertTrue(error.getMessage(), error.getMessage().contains("rust: unterminated block comment"));
     }
 }

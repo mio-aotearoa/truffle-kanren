@@ -10,6 +10,7 @@ literals, `enum` declarations with unit or tuple variants, `Enum::Variant`
 constructors, field access, arrays and indexing, tuples, references, closures,
 calls, and match patterns. Integer division truncates toward zero.
 Boolean expressions support `&&`, `||`, and `!`, with short-circuit evaluation.
+The lexer skips line comments and nested block comments.
 Named functions can call themselves or other functions declared in their
 scope, including declarations after `main` or later in the same block.
 Closures such as `|x| x + offset` and `|| offset` capture immutable local

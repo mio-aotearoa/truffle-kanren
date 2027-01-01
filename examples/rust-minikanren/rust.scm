@@ -614,6 +614,19 @@
     (if (and (pair? cs) (digit? (car cs)))
         (scan-number (cdr cs) (cons (car cs) acc))
         (cons (list 'num (string->number (list->string (reverse acc)))) cs)))
+  (define (skip-line-comment cs)
+    (cond
+      ((null? cs) '())
+      ((char=? (car cs) #\newline) (cdr cs))
+      (else (skip-line-comment (cdr cs)))))
+  (define (skip-block-comment cs depth)
+    (cond
+      ((null? cs) (error "rust: unterminated block comment"))
+      ((and (char=? (car cs) #\/) (pair? (cdr cs)) (char=? (cadr cs) #\*))
+       (skip-block-comment (cddr cs) (+ depth 1)))
+      ((and (char=? (car cs) #\*) (pair? (cdr cs)) (char=? (cadr cs) #\/))
+       (if (= depth 1) (cddr cs) (skip-block-comment (cddr cs) (- depth 1))))
+      (else (skip-block-comment (cdr cs) depth))))
   (define (loop cs acc)
     (cond
       ((null? cs) (reverse (cons 'eof acc)))
@@ -627,6 +640,8 @@
       (else
        (let ((two (and (pair? (cdr cs)) (list (car cs) (cadr cs)))))
          (cond
+           ((equal? two '(#\/ #\/)) (loop (skip-line-comment (cddr cs)) acc))
+           ((equal? two '(#\/ #\*)) (loop (skip-block-comment (cddr cs) 1) acc))
            ((equal? two '(#\= #\=)) (loop (cddr cs) (cons 'eq acc)))
            ((equal? two '(#\! #\=)) (loop (cddr cs) (cons 'ne acc)))
            ((equal? two '(#\< #\=)) (loop (cddr cs) (cons 'le acc)))
