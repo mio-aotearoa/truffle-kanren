@@ -124,8 +124,7 @@ holds the result fixed and searches for an expression AST that evaluates to it.
 `(rust-infer-double-input 42)` runs the relational function
 `fn(x) { x + x }` backward and returns `21`.
 
-The C++ directory contains a small host-language counterpart for comparing
-source execution. Neither implementation invokes an external Bun process.
+The interpreter does not invoke an external Bun process.
 
 Source-level backward execution uses `_` as a logic hole:
 
