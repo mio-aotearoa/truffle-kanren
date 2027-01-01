@@ -51,6 +51,13 @@ annotations are parsed as syntax, and ordinary integer arithmetic uses
 Scheme's exact integers. [Rust numeric casts](https://doc.rust-lang.org/reference/expressions/operator-expr.html#numeric-cast),
 [Rust enum casts](https://doc.rust-lang.org/reference/expressions/operator-expr.html#enum-cast),
 [Rust `u64` methods](https://doc.rust-lang.org/std/primitive.u64.html#method.saturating_mul).
+
+For the same integer targets, `TYPE::try_from(value)` checks whether an
+evaluated integer fits. It returns `Result::Ok(value)` for a representable
+value and `Result::Err` with an opaque `TryFromIntError` payload otherwise.
+Both variants work with the existing qualified `match` patterns.
+[Rust `TryFrom`](https://doc.rust-lang.org/std/convert/trait.TryFrom.html)
+
 Executing the full compiler requires crate and module loading, a Rust type
 and memory model, and the JavaScriptCore backend.
 

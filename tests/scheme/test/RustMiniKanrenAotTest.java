@@ -53,6 +53,31 @@ public class RustMiniKanrenAotTest extends RustMiniKanrenFixture {
     }
 
     @Test
+    public void checkedIntegerConversionsYieldResults() {
+        evaluate("(tuple 0 4294967295 -1 -1 0)", """
+                        fn checked(n: i128) -> i128 {
+                            match u32::try_from(n) {
+                                Result::Ok(value) => value as i128,
+                                Result::Err(_) => -1
+                            }
+                        }
+                        fn main() {
+                            let too_large = 4294967296;
+                            (checked(0), checked(4294967295), checked(too_large), checked(-1),
+                             too_large as u32)
+                        }
+                        """);
+        evaluate("(tuple (variant Result Ok (-128)) (variant Result Err (TryFromIntError)) 1)", """
+                        fn main() {
+                            let mut calls = 0;
+                            let accepted = i8::try_from(-128);
+                            let rejected = i8::try_from({ calls = calls + 1; 128 });
+                            (accepted, rejected, calls)
+                        }
+                        """);
+    }
+
+    @Test
     public void bunAotArrayMapWithImmutableCaptures() {
         // Use the section size and alignment operations with a fixed starting offset.
         evaluate("(tuple (array 103079215144 88 136) 103079215144 42)", BUN_ROUND_UP + """

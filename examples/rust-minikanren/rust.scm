@@ -9,7 +9,7 @@
 ;;   (array EXPRS),
 ;;   (and A B), (or A B), (not A),
 ;;   (fn PARAMS BODY), (call FN ARGS), (program DEFINITIONS BODY),
-;;   (method RECEIVER NAME ARGS), (cast EXPR TYPE), (u64 EXPR),
+;;   (method RECEIVER NAME ARGS), (cast EXPR TYPE), (try-from EXPR TYPE), (u64 EXPR),
 ;;   (ref EXPR), (deref EXPR),
 ;;   (struct NAME ((FIELD EXPR) ...)), (field STRUCT FIELD),
 ;;   (variant ENUM VARIANT EXPRS),
@@ -208,6 +208,19 @@
             ((== result (if (and (caddr target) (>= bits (quotient modulus 2)))
                             (- bits modulus)
                             bits)) s))
+          '()))))
+
+(define (rust-checked-integer-conversion operand type result)
+  (lambda (s)
+    (let ((value (walk operand s))
+          (target (assq (walk type s) rust-integer-types)))
+      (if (and (exact-integer? value) target)
+          (let* ((signed? (caddr target))
+                 (upper (expt 2 (if signed? (- (cadr target) 1) (cadr target))))
+                 (lower (if signed? (- upper) 0)))
+            ((== result (if (and (<= lower value) (< value upper))
+                            (list 'variant 'Result 'Ok (list value))
+                            '(variant Result Err (TryFromIntError)))) s))
           '()))))
 
 (define (rust-u64? value)
@@ -576,6 +589,10 @@
        (== expr (list 'cast inner type))
        (rust-eval/store inner env iv store-in store-out)
        (rust-integer-cast-goal iv type value)))
+    (try-from (fresh (inner type iv)
+       (== expr (list 'try-from inner type))
+       (rust-eval/store inner env iv store-in store-out)
+       (rust-checked-integer-conversion iv type value)))
     (u64 (fresh (body)
        (== expr (list 'u64 body))
        (rust-u64-goal value #t)
@@ -1024,6 +1041,13 @@
                      (cons (list 'fn (car params) (car body)) (cdr body))))
                   ((symbol? t)
                    (cond
+                     ((and (assq t rust-integer-types) (eq? (cadr ts) 'scope)
+                           (eq? (caddr ts) 'try_from))
+                      (let* ((parsed (parse-arguments (cdddr ts)))
+                             (args (car parsed)))
+                        (unless (and (pair? args) (null? (cdr args)))
+                          (error "rust: try_from expects one argument" t))
+                        (cons (list 'try-from (car args) t) (cdr parsed))))
                      ((and (pair? (cdr ts)) (eq? (cadr ts) 'scope))
                       (parse-variant-constructor ts))
                      ((and (pair? (cdr ts)) (eq? (cadr ts) 'lbrace)
