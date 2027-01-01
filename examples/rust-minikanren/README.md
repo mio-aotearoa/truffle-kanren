@@ -12,12 +12,18 @@ calls, and match patterns. Integer division truncates toward zero.
 Boolean expressions support `&&`, `||`, and `!`, with short-circuit evaluation.
 Named functions can call themselves or other functions declared in their
 scope, including declarations after `main` or later in the same block.
-Anonymous functions capture local bindings.
+Closures such as `|x| x + offset` and `|| offset` capture immutable local
+bindings lexically. Fixed arrays apply `.map` to each element in order and
+return an array of the same length. Mutable captures and assignment are
+outside this subset. [Rust closures](https://doc.rust-lang.org/reference/expressions/closure-expr.html) ·
+[Rust array `map`](https://doc.rust-lang.org/std/primitive.array.html#method.map)
+
 `match` commits to the first matching arm. During backward execution, a later
 arm yields an answer only if the resulting bindings rule out every earlier arm.
 
-The test suite evaluates Bun's section alignment helper and a scalar translation
+The test suite evaluates Bun's section alignment helper and translations
 of the section byte count and record count conversions in `plan_sections`.
+The array `map` case uses a fixed starting offset for each section.
 [Bun's AOT emitter layout](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L135-L160)
 
 The interpreter checks `u64` bounds at function parameters and returns, and

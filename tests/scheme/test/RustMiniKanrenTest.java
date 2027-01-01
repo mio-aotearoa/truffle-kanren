@@ -178,4 +178,26 @@ public class RustMiniKanrenTest {
                         """);
         assertEquals(41, query.execute("_ + (4294967297 as u32)", 42).asInt());
     }
+
+    @Test
+    public void bunAotArrayMapWithImmutableCaptures() {
+        // Use the section size and alignment operations with a fixed starting offset.
+        evaluate("(tuple (array 103079215144 88 136) 103079215144 42)", BUN_ROUND_UP + """
+                        fn aligned_sections(offset: u64, element_size: u32) {
+                            let totals = [3, 5, 4294967297];
+                            let counts = [2, 0, 1].map(|list| totals[list as usize]);
+                            let starts = counts.map(|count: u64| {
+                                let size = count.saturating_mul(element_size as u64);
+                                round_up(offset.saturating_add(size), 4)
+                            });
+                            let first = || starts[0];
+                            let subtract = |a, b,| -> i32 { a - b };
+                            (starts, first(), subtract(45, 3))
+                        }
+                        fn main() { aligned_sections(16, 24) }
+                        """);
+        evaluate("(array)", "[].map(|x: i32| x + 1)");
+        Value mapped = context.eval("scheme", "(import (scheme base)) '(array 42 4)");
+        assertEquals(21, query.execute("[_, 2].map(|x| x + x)", mapped).asInt());
+    }
 }
