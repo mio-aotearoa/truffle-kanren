@@ -140,6 +140,8 @@
 
 (define (rust-match-pattern pattern value)
   (cond
+    ((and (pair? pattern) (eq? (car pattern) 'bind))
+     (lambda (s) (list s)))
     ((and (pair? pattern) (eq? (car pattern) 'wildcard))
      (lambda (s) (list s)))
     ((and (pair? pattern) (eq? (car pattern) 'int))
@@ -158,6 +160,25 @@
        (rust-pattern-list (cadddr pattern) fields)))
     (else (lambda (s) '()))))
 
+(define (rust-pattern-bindings-list patterns values state)
+  (if (null? patterns)
+      '()
+      (append (rust-pattern-bindings (car patterns) (car values) state)
+              (rust-pattern-bindings-list (cdr patterns) (cdr values) state))))
+
+(define (rust-pattern-bindings pattern value state)
+  (let ((known (rust-walk-term value state)))
+    (cond
+      ((and (pair? pattern) (eq? (car pattern) 'bind))
+       (list (cons (cadr pattern) known)))
+      ((and (pair? pattern) (eq? (car pattern) 'tuple)
+            (pair? known) (eq? (car known) 'tuple))
+       (rust-pattern-bindings-list (cdr pattern) (cdr known) state))
+      ((and (pair? pattern) (eq? (car pattern) 'variant)
+            (pair? known) (eq? (car known) 'variant))
+       (rust-pattern-bindings-list (cadddr pattern) (cadddr known) state))
+      (else '()))))
+
 (define (rust-pattern-list patterns value)
   (cond
     ((null? patterns) (== value '()))
@@ -167,13 +188,20 @@
        (rust-match-pattern (car patterns) head)
        (rust-pattern-list (cdr patterns) tail)))))
 
+(define (rust-match-case value pattern body result env)
+  (conj (rust-match-pattern pattern value)
+        (lambda (s)
+          ((rust-eval body
+                      (append (rust-pattern-bindings pattern value s) env)
+                      result)
+           s))))
+
 (define (rust-match-cases-known value cases result env)
   (if (null? cases)
       (lambda (s) '())
       (let ((pattern (car (car cases)))
             (body (cadr (car cases))))
-        (disj (conj (rust-match-pattern pattern value)
-                    (rust-eval body env result))
+        (disj (rust-match-case value pattern body result env)
               (rust-match-cases-known value (cdr cases) result env)))))
 
 (define (rust-match-cases value cases result env)
@@ -416,6 +444,8 @@
                 ((eq? (car ts) '_) (cons (list 'wildcard) (cdr ts)))
                 ((and (pair? (car ts)) (eq? (caar ts) 'num))
                  (cons (list 'int (cadar ts)) (cdr ts)))
+                ((symbol? (car ts))
+                 (cons (list 'bind (car ts)) (cdr ts)))
                 (else (error "rust: expected match pattern" (car ts))))))
            (parse-variant-pattern
             (lambda (ts)
@@ -747,6 +777,11 @@
 (display "rust enum result: ")
 (write (rust-run-source
         "enum Maybe { None, Some(i32) } fn main() { match Maybe::Some(42) { Maybe::Some(42) => 1, Maybe::None => 0, _ => 2 } }"))
+(newline)
+
+(display "rust enum binding result: ")
+(write (rust-run-source
+        "enum Maybe { None, Some(i32) } fn main() { match Maybe::Some(42) { Maybe::Some(x) => x + 1, _ => 0 } }"))
 (newline)
 
 (display "rust synthesized AST: ")

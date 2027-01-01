@@ -52,10 +52,14 @@ forward and solve a logic hole backward:
 ;; => 42
 ```
 
-Unit and tuple enum variants participate in exact and wildcard matches:
+Unit and tuple enum variants participate in exact, wildcard, and payload-binding matches:
 
 ```scheme
 (rust-run-source
   "enum Maybe { None, Some(i32) } fn main() { match Maybe::Some(42) { Maybe::Some(42) => 1, Maybe::None => 0, _ => 2 } }")
 ;; => 1
+
+(rust-run-source
+  "enum Maybe { None, Some(i32) } fn main() { match Maybe::Some(42) { Maybe::Some(x) => x + 1, _ => 0 } }")
+;; => 43
 ```
