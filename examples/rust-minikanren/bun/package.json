@@ -1,0 +1,10 @@
+{
+  "name": "rust-minikanren-bun",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "run": "bun run cli.ts",
+    "check": "bun check --aot cli.ts",
+    "compile": "bun compile --no-script cli.ts --outfile rust-minikanren"
+  }
+}
