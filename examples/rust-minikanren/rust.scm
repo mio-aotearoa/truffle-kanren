@@ -920,3 +920,13 @@
         "struct Point { x: i32, y: i32 } fn main() { Point { x: _, y: 22 }.x }"
         42))
 (newline)
+
+(display "rust inferred array element for 42: ")
+(write (rust-infer-source-input "fn main() { [_][0] }" 42))
+(newline)
+
+(display "rust inferred enum payload for 42: ")
+(write (rust-infer-source-input
+        "enum Maybe { None, Some(i32) } fn main() { match Maybe::Some(_) { Maybe::Some(x) => x, _ => 0 } }"
+        42))
+(newline)

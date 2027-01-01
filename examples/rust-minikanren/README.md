@@ -59,6 +59,9 @@ Array indexing uses the same relational evaluator:
 ```scheme
 (rust-run-source "fn main() { let xs = [40, 2]; xs[0] + xs[1] }")
 ;; => 42
+
+(rust-infer-source-input "fn main() { [_][0] }" 42)
+;; => 42
 ```
 
 Unit and tuple enum variants participate in exact, wildcard, and payload-binding matches:
