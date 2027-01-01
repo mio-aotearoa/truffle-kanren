@@ -1,22 +1,23 @@
 # Relational Rust subset
 
-This example evaluates a small Rust expression language through a miniKanren
-goal. The evaluator is intentionally written without `eval`, `new Function`,
-dynamic imports, or runtime-generated code, so Bun can compile it ahead of time.
+`rust.scm` is a Rust source interpreter written in Scheme on top of the
+repository's `(minikanren)` engine. It tokenizes and parses the supported
+source syntax, then evaluates the resulting AST through relational goals.
 
-The supported source forms are integer and boolean literals, variables, `+`,
-`==`, `if` expressions, `let` bindings, and an optional `fn main() { ... }`
-wrapper.
+The current source syntax includes integer and boolean literals, variables,
+arithmetic, equality, `let`, `if`, blocks, and an optional `fn main` wrapper.
+The relational AST evaluator also includes tuples, references, closures, calls,
+and match patterns.
+
+Run the checked-in source fixture with the Scheme launcher after building it:
 
 ```sh
-cd examples/rust-minikanren/bun
-bun run cli.ts 'fn main() { let answer = 20 + 22; answer }'
-bun run compile
-./rust-minikanren 'fn main() { if true { 7 } else { 9 } }'
+bazel build //:scheme
+bazel-bin/scheme examples/rust-minikanren/rust.scm
 ```
 
-The `minikanren.ts` module supplies fair interleaving, occurs-checking
-unification, fresh variables, conjunction, disjunction, and reification. The
-Rust evaluator is a first relational target that can grow with additional AST
-forms while keeping the search engine independent from the parser.
+The parser fixture is `source-demo.rs`. The interpreter's source entry point is
+`(rust-run-source source)`.
 
+The C++ directory contains a small host-language counterpart for comparing
+source execution. Neither implementation invokes an external Bun process.
