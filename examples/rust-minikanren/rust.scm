@@ -5,6 +5,7 @@
 ;;   (int N), (bool B), (var NAME), (add A B), (sub A B), (mul A B),
 ;;   (eq A B), (lt A B), (if C T F), (let NAME RHS BODY),
 ;;   (block EXPRS), (tuple EXPRS), (index TUPLE INDEX),
+;;   (array EXPRS),
 ;;   (fn PARAMS BODY), (call FN ARGS), (ref EXPR), (deref EXPR),
 ;;   (struct NAME ((FIELD EXPR) ...)), (field STRUCT FIELD),
 ;;   (variant ENUM VARIANT EXPRS),
@@ -280,6 +281,10 @@
        (== expr (list 'tuple exprs))
        (rust-eval-list exprs env values)
        (== value (cons 'tuple values))))
+    ((fresh (exprs values)
+       (== expr (list 'array exprs))
+       (rust-eval-list exprs env values)
+       (== value (cons 'array values))))
     ((fresh (tuple index tv iv)
        (== expr (list 'index tuple index))
        (rust-eval tuple env tv)
@@ -327,7 +332,7 @@
 (define (rust-index tuple index value)
   (lambda (s)
     (let ((t (rust-walk-term tuple s)) (i (walk index s)))
-      (if (and (pair? t) (eq? (car t) 'tuple) (integer? i)
+      (if (and (pair? t) (or (eq? (car t) 'tuple) (eq? (car t) 'array)) (integer? i)
                (>= i 0) (< i (length (cdr t))))
           (let ((s2 (unify value (list-ref (cdr t) i) s)))
             (if s2 (list s2) '()))
@@ -400,6 +405,8 @@
            ((char=? (car cs) #\)) (loop (cdr cs) (cons 'rparen acc)))
            ((char=? (car cs) #\{) (loop (cdr cs) (cons 'lbrace acc)))
            ((char=? (car cs) #\}) (loop (cdr cs) (cons 'rbrace acc)))
+           ((char=? (car cs) #\[) (loop (cdr cs) (cons 'lbracket acc)))
+           ((char=? (car cs) #\]) (loop (cdr cs) (cons 'rbracket acc)))
            ((char=? (car cs) #\;) (loop (cdr cs) (cons 'semi acc)))
            ((char=? (car cs) #\,) (loop (cdr cs) (cons 'comma acc)))
            ((char=? (car cs) #\.) (loop (cdr cs) (cons 'dot acc)))
@@ -538,6 +545,17 @@
                                   (cons (list 'variant enum-name variant-name
                                               (reverse (cons (car next) args)))
                                         after))))))))))
+           (parse-array-literal
+            (lambda (ts)
+              (let array-loop ((ts (expect ts 'lbracket)) (values '()))
+                (if (eq? (car ts) 'rbracket)
+                    (cons (list 'array (reverse values)) (cdr ts))
+                    (let ((next (parse-expr ts)))
+                      (if (eq? (car (cdr next)) 'comma)
+                          (array-loop (cdr (cdr next))
+                                      (cons (car next) values))
+                          (cons (list 'array (reverse (cons (car next) values)))
+                                (expect (cdr next) 'rbracket))))))))
            (parse-struct-declaration
             (lambda (ts)
               (let ((name (cadr ts)))
@@ -595,6 +613,7 @@
                    (cons (list 'int (cadr t)) (cdr ts)))
                   ((eq? t 'true) (cons (list 'bool #t) (cdr ts)))
                   ((eq? t 'false) (cons (list 'bool #f) (cdr ts)))
+                  ((eq? t 'lbracket) (parse-array-literal ts))
                   ((eq? t 'lparen)
                    (let* ((r (parse-expr (cdr ts)))
                           (rest (cdr r)))
@@ -648,6 +667,11 @@
                          (loop (cons (list 'field (car r) field)
                                      (cddr (cdr r))))
                          (error "rust: expected field name" field))))
+                  ((eq? (car (cdr r)) 'lbracket)
+                   (let* ((index (parse-expr (cddr r)))
+                          (after-index (expect (cdr index) 'rbracket)))
+                     (loop (cons (list 'index (car r) (car index))
+                                 after-index))))
                   (else r)))))
            (parse-unary
             (lambda (ts)
@@ -800,6 +824,10 @@
 (display "rust tuple pattern result: ")
 (write (rust-run-source
         "fn main() { match (40, 2) { (x, 2) => x + 2, _ => 0 } }"))
+(newline)
+
+(display "rust array result: ")
+(write (rust-run-source "fn main() { let xs = [40, 2]; xs[0] + xs[1] }"))
 (newline)
 
 (display "rust synthesized AST: ")

@@ -8,8 +8,8 @@ The current source syntax includes integer and boolean literals, variables,
 arithmetic, equality, `let`, `if`, blocks, typed `struct` declarations, struct
 literals, `enum` declarations with unit or tuple variants, `Enum::Variant`
 constructors, field access, typed function parameters, and an optional `fn main`
-wrapper. The relational AST evaluator also includes tuples, references,
-closures, calls, and match patterns.
+wrapper. Array literals and indexing are also supported. The relational AST
+evaluator includes tuples, references, closures, calls, and match patterns.
 
 Run the checked-in source fixture with the Scheme launcher after building it:
 
@@ -49,6 +49,13 @@ forward and solve a logic hole backward:
 (rust-infer-source-input
   "struct Point { x: i32, y: i32 } fn main() { Point { x: _, y: 22 }.x }"
   42)
+;; => 42
+```
+
+Array indexing uses the same relational evaluator:
+
+```scheme
+(rust-run-source "fn main() { let xs = [40, 2]; xs[0] + xs[1] }")
 ;; => 42
 ```
 
