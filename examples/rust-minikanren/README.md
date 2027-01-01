@@ -26,8 +26,11 @@ enum can declare associated constants and instance methods in an `impl` block
 in the same item scope. Use `Type::CONST` to read an associated constant.
 Methods can refer to their implementing type as `Self`. Method calls support
 a by-value `self` receiver and run in the declaration scope with the caller's
-current store. The subset accepts `pub const fn` declarations for runtime
-calls. Method dispatch
+current store. The subset accepts `pub`, `pub(...)`, and `const fn` declarations on
+top-level items, inherent `impl` items, and struct fields. Outer attributes
+(`#[...]`) are accepted on items, `#[cfg(test)]` items (such as `mod tests`)
+are skipped, and `use ...;` imports are ignored when surrounding declarations
+are in scope. Method dispatch
 reports ambiguity when the source declares the receiver's type name in more
 than one scope. [Rust constant items](https://doc.rust-lang.org/reference/items/constant-items.html) ·
 [Inherent implementations](https://doc.rust-lang.org/reference/items/implementations.html#inherent-implementations)
