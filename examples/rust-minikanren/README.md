@@ -6,7 +6,7 @@ source syntax, then evaluates the resulting AST through relational goals.
 
 The current source syntax includes integer, boolean and string literals, variables,
 arithmetic, equality, `let`, `if`, blocks, typed `struct` declarations, struct
-literals, `enum` declarations with unit or tuple variants, `Enum::Variant`
+literals, `enum` declarations with unit, tuple, or named-field variants, `Enum::Variant`
 constructors, field access, arrays and indexing, tuples, references, closures,
 calls, and match patterns. Integer division truncates toward zero.
 Boolean expressions support `&&`, `||`, and `!`, with short-circuit evaluation.
@@ -72,8 +72,8 @@ unsigned 8-, 16-, 32-, 64-, and 128-bit targets. `usize` and `isize` use
 discriminant is zero and each following implicit discriminant is one greater
 than its predecessor. Unit-only enums can also use explicit decimal integers
 with an optional leading `-`, within the `isize` range. The variant carries its
-discriminant from construction to cast. Enum representation attributes and
-struct-like variants are outside this subset. Division by zero and invalid
+discriminant from construction to cast. Enum representation attributes are
+outside this subset. Division by zero and invalid
 `u64` boundary values produce no answer. Other type
 annotations are parsed as syntax, and ordinary integer arithmetic uses
 Scheme's exact integers. [Rust numeric casts](https://doc.rust-lang.org/reference/expressions/operator-expr.html#numeric-cast),
@@ -150,7 +150,10 @@ Array indexing uses the same relational evaluator:
 ;; => 42
 ```
 
-Unit and tuple enum variants participate in exact, wildcard, and payload-binding matches:
+Enum variants participate in exact, wildcard, and payload-binding matches.
+Named-field constructors evaluate fields in source order. Patterns identify
+each field by name and can bind it with field shorthand. Struct literals
+also support shorthand such as `SectionPlan { sections, size_in_bytes }`.
 
 ```scheme
 (rust-run-source
@@ -160,6 +163,10 @@ Unit and tuple enum variants participate in exact, wildcard, and payload-binding
 (rust-run-source
   "enum Maybe { None, Some(i32) } fn main() { match Maybe::Some(42) { Maybe::Some(x) => x + 1, _ => 0 } }")
 ;; => 43
+
+(rust-run-source
+  "enum EmitError { ProgramTooLarge { bytes: u64 } } fn main() { let error = EmitError::ProgramTooLarge { bytes: 42 }; match error { EmitError::ProgramTooLarge { bytes } => bytes } }")
+;; => 42
 ```
 
 Tuple patterns use the same bindings:
