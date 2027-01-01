@@ -62,4 +62,31 @@ public class MiniKanrenTest {
                                                       (appendo d y l)))))))
                           (run* (q) (appendo '(1 2) '(3) q)))""");
     }
+
+    @Test
+    public void recordsAreTransparentTerms() {
+        // SRFI 131's reduced syntax is R7RS-compatible for this explicit form. miniKanren treats
+        // records of the same type as transparent terms, while Scheme's equal? remains
+        // identity-based.
+        String definition = "(define-record-type point (make-point x y) point? "
+                        + "(x point-x) (y point-y))";
+        check("((7))", "(let () " + definition
+                        + " (run 1 (q) (fresh (p) (== p (make-point q 11)) (== q 7))))");
+        check("((#<record point>))", "(let () " + definition
+                        + " (run 1 (q) (== q (make-point 7 11))))");
+        check("7", "(let () " + definition
+                        + " (point-x (car (run 1 (q) (== q (make-point 7 11))))))");
+        check("((7))", "(let () " + definition
+                        + " (run 1 (q) (fresh (p) (== p (make-point 7 11)) "
+                        + "(if (point? p) (== q (point-x p)) (== q 'wrong)))))");
+        check("((7))", "(let () " + definition
+                        + " (run 1 (q) (== (make-point q 11) (make-point 7 11))))");
+        check("()", "(let () " + definition
+                        + " (run 1 (q) (== q (make-point q 11))))");
+        check("((#<record point>))", "(let () " + definition
+                        + " (run 1 (q) (== q (make-point 1 2)) (== q (make-point 1 2))))");
+        String other = "(define-record-type other (make-other x) other? (x other-x))";
+        check("()", "(let () " + definition + other
+                        + " (run* (q) (== q (make-point 1 2)) (== q (make-other 1))))");
+    }
 }

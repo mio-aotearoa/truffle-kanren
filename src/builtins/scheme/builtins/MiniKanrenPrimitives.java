@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -16,8 +17,10 @@ import scheme.runtime.PrimitiveSpec;
 import scheme.runtime.PrimitiveSpec.Result;
 import scheme.runtime.SchemeContext;
 import scheme.runtime.SchemeError;
+import scheme.runtime.staticobject.SRecord;
 import scheme.runtime.value.SConstant;
 import scheme.runtime.value.SPair;
+import scheme.runtime.value.SRecordType;
 import scheme.runtime.value.SVector;
 
 /**
@@ -26,7 +29,9 @@ import scheme.runtime.value.SVector;
  *
  * <p>A logic variable is an immutable two-element vector whose tag is the default object, so it
  * needs no new runtime value type. A substitution is an association list of {@code (variable .
- * value)} pairs, and a goal is a Scheme procedure over substitutions.
+ * value)} pairs, and a goal is a Scheme procedure over substitutions. Records are transparent
+ * terms here: records of the same type unify field by field and are rebuilt during reification.
+ * Scheme's {@code equal?} remains identity-based for records.
  */
 final class MiniKanrenPrimitives {
 
@@ -159,6 +164,7 @@ final class MiniKanrenPrimitives {
     /** Whether {@code var} occurs in {@code term} under {@code subst}; iterative, with a stack. */
     private static boolean occurs(Object var, Object term, Object subst, String who, int position) {
         Deque<Object> stack = new ArrayDeque<>();
+        IdentityHashMap<Object, Boolean> seen = new IdentityHashMap<>();
         stack.push(term);
         while (!stack.isEmpty()) {
             Object value = walk(stack.pop(), subst, who, position);
@@ -167,11 +173,24 @@ final class MiniKanrenPrimitives {
                     return true;
                 }
             } else if (value instanceof SPair p) {
+                if (seen.put(value, Boolean.TRUE) != null) {
+                    continue;
+                }
                 stack.push(p.car);
                 stack.push(p.cdr);
             } else if (value instanceof SVector v) {
+                if (seen.put(value, Boolean.TRUE) != null) {
+                    continue;
+                }
                 for (int i = v.length - 1; i >= 0; i--) {
                     stack.push(v.get(i));
+                }
+            } else if (value instanceof SRecord record) {
+                if (seen.put(value, Boolean.TRUE) != null) {
+                    continue;
+                }
+                for (int i = record.type.fieldNames.length - 1; i >= 0; i--) {
+                    stack.push(record.get(i));
                 }
             }
         }
@@ -184,6 +203,7 @@ final class MiniKanrenPrimitives {
         checkSubstitution(subst, "unify", 3);
         Object s = subst;
         Deque<Object> stack = new ArrayDeque<>();
+        IdentityHashMap<Object, IdentityHashMap<Object, Boolean>> seen = new IdentityHashMap<>();
         stack.push(v);
         stack.push(u);
         while (!stack.isEmpty()) {
@@ -191,6 +211,9 @@ final class MiniKanrenPrimitives {
             Object b = stack.pop();
             Object x = walk(a, s, "unify", 3);
             Object y = walk(b, s, "unify", 3);
+            if (x == y) {
+                continue;
+            }
             if (isVar(x) && isVar(y) && sameVar(x, y)) {
                 continue;
             }
@@ -205,6 +228,9 @@ final class MiniKanrenPrimitives {
                 }
                 s = new SPair(new SPair(y, x), s);
             } else if (x instanceof SPair px && y instanceof SPair py) {
+                if (alreadyCompared(x, y, seen)) {
+                    continue;
+                }
                 stack.push(py.cdr);
                 stack.push(px.cdr);
                 stack.push(py.car);
@@ -213,10 +239,26 @@ final class MiniKanrenPrimitives {
                 if (vx.length != vy.length) {
                     return Boolean.FALSE;
                 }
+                if (alreadyCompared(x, y, seen)) {
+                    continue;
+                }
                 for (int i = vx.length - 1; i >= 0; i--) {
                     stack.push(vy.get(i));
                     stack.push(vx.get(i));
                 }
+            } else if (x instanceof SRecord rx && y instanceof SRecord ry) {
+                if (rx.type != ry.type) {
+                    return Boolean.FALSE;
+                }
+                if (alreadyCompared(x, y, seen)) {
+                    continue;
+                }
+                for (int i = rx.type.fieldNames.length - 1; i >= 0; i--) {
+                    stack.push(ry.get(i));
+                    stack.push(rx.get(i));
+                }
+            } else if (x instanceof SRecord || y instanceof SRecord) {
+                return Boolean.FALSE;
             } else if (!ControlPrimitives.Equal.equal(x, y)) {
                 return Boolean.FALSE;
             }
@@ -224,10 +266,19 @@ final class MiniKanrenPrimitives {
         return s;
     }
 
+    private static boolean alreadyCompared(Object left, Object right,
+            IdentityHashMap<Object, IdentityHashMap<Object, Boolean>> seen) {
+        IdentityHashMap<Object, Boolean> rights = seen.computeIfAbsent(left, ignored -> new IdentityHashMap<>());
+        return rights.put(right, Boolean.TRUE) != null;
+    }
+
     private record BuildPair() {
     }
 
     private record BuildVector(int length) {
+    }
+
+    private record BuildRecord(SRecordType type) {
     }
 
     /** Reifies {@code term} under {@code subst}: unbound variables become symbols _.0, _.1, ... */
@@ -250,6 +301,12 @@ final class MiniKanrenPrimitives {
                     elements[i] = results.pop();
                 }
                 results.push(new SVector(elements, false));
+            } else if (task instanceof BuildRecord build) {
+                SRecord record = build.type.factory.create(build.type);
+                for (int i = build.type.fieldNames.length - 1; i >= 0; i--) {
+                    record.set(i, results.pop());
+                }
+                results.push(record);
             } else {
                 Object value = walk(task, subst, "reify", 2);
                 if (isVar(value)) {
@@ -268,6 +325,11 @@ final class MiniKanrenPrimitives {
                     tasks.push(new BuildVector(v.length));
                     for (int i = v.length - 1; i >= 0; i--) {
                         tasks.push(v.get(i));
+                    }
+                } else if (value instanceof SRecord record) {
+                    tasks.push(new BuildRecord(record.type));
+                    for (int i = record.type.fieldNames.length - 1; i >= 0; i--) {
+                        tasks.push(record.get(i));
                     }
                 } else {
                     results.push(value);

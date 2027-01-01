@@ -2523,7 +2523,9 @@ Each entry: the decision, why, and what was rejected.
   `%record-accessor`, ...), named by their bindings: their nodes hold the
   type and the fields' properties as constants, so call sites run them in
   place (M5-09), and an accessor compiles to a type check and a field load.
-  Interop and the debugger see the fields as read-only members (D10).
+  Interop and the debugger see the fields as read-only members (D10). miniKanren's term
+  unification treats records of one record type transparently, recursively unifying and reifying
+  their fields. Scheme's `equal?` retains its identity semantics for records.
 - **Representations chosen outside loops (M10-06).** A Java loop that
   partial evaluation inlines into compiled code (a primitive that runs in
   place) tests a value's storage once, before the loop, and has a loop per
