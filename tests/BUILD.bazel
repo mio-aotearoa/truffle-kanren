@@ -129,16 +129,24 @@ unit_tests(
     # The files that these read as resources.
     resources = {
         "PrimitiveRegistryTest": ["scheme/test/primitives.txt"],
+        "RustMiniKanrenAotArrayTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenAotTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenLayoutTest": [":rust_minikanren_fixture"],
+        "RustMiniKanrenPatternTest": [":rust_minikanren_fixture"],
+        "RustMiniKanrenStateTest": [":rust_minikanren_fixture"],
+        "RustMiniKanrenStringTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenTest": [":rust_minikanren_fixture"],
         "StackTraceTest": glob(["traces/**"]),
         "SuiteReadSyntaxTest": glob(["r7rs/**"]),
         "SyntaxRulesTest": glob(["r7rs/**"]),
     },
     extra_srcs = {
+        "RustMiniKanrenAotArrayTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenAotTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenLayoutTest": ["scheme/test/RustMiniKanrenFixture.java"],
+        "RustMiniKanrenPatternTest": ["scheme/test/RustMiniKanrenFixture.java"],
+        "RustMiniKanrenStateTest": ["scheme/test/RustMiniKanrenFixture.java"],
+        "RustMiniKanrenStringTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenTest": ["scheme/test/RustMiniKanrenFixture.java"],
         # SyntaxRulesTest reads chibi's section 4.3 with SuiteReadSyntaxTest's helper.
         "SyntaxRulesTest": ["scheme/test/SuiteReadSyntaxTest.java"],

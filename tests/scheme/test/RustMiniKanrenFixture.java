@@ -17,6 +17,13 @@ import org.junit.BeforeClass;
 /** Loads the checked-in interpreter once for each Rust test class. */
 public abstract class RustMiniKanrenFixture {
 
+    // Bun's AOT emitter layout.rs, lines 158–160 at 8d5672c5529049f1a9a3453d07e6cd6a1564abc7.
+    static final String BUN_ROUND_UP = """
+                    fn round_up(offset: u64, alignment: u64) -> u64 {
+                        offset.saturating_add(alignment - 1) / alignment * alignment
+                    }
+                    """;
+
     static Context context;
     static Value query;
     static Value branches;
