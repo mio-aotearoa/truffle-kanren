@@ -16,6 +16,19 @@ public class RustMiniKanrenAotTest extends RustMiniKanrenFixture {
                     """;
 
     @Test
+    public void layoutFunctionsCanIndexBorrowedArrays() {
+        evaluate("(variant Result Ok ((record Layout ((starts array 264 272)))))", """
+                        const COUNT: usize = 2;
+                        struct Layout { starts: [u32; COUNT] }
+                        fn layout(totals: &[u64; COUNT]) -> Result<Layout, i32> {
+                            let starts = [totals[0] as u32, totals[1] as u32];
+                            Ok(Layout { starts: starts })
+                        }
+                        fn main() { layout(&[264, 272]) }
+                        """);
+    }
+
+    @Test
     public void bunAotSectionAlignment() {
         evaluate("(tuple 16 16 0 24 18446744073709551608)", BUN_ROUND_UP + """
                         fn main() {

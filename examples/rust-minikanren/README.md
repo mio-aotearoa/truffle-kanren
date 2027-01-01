@@ -71,6 +71,10 @@ Scheme's exact integers. [Rust numeric casts](https://doc.rust-lang.org/referenc
 [Rust enum casts](https://doc.rust-lang.org/reference/expressions/operator-expr.html#enum-cast),
 [Rust `u64` methods](https://doc.rust-lang.org/std/primitive.u64.html#method.saturating_mul).
 
+Function and field annotations accept immutable references, arrays, slices,
+tuples, and generic types such as `Result<Layout, i32>`. An array accessed
+through an immutable reference supports ordinary indexing.
+
 For the same integer targets, `TYPE::try_from(value)` checks whether an
 evaluated integer fits. It returns `Result::Ok(value)` for a representable
 value and `Result::Err` with an opaque `TryFromIntError` payload otherwise.
