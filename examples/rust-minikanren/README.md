@@ -14,15 +14,20 @@ Named functions can call themselves or other functions declared in their
 scope, including declarations after `main` or later in the same block.
 Anonymous functions capture local bindings.
 
-The test suite evaluates the [section alignment helper from Bun's AOT emitter](
-https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L158-L160).
+The test suite evaluates Bun's section alignment helper and a scalar translation
+of the section byte count and record count conversions in `plan_sections`.
+[Bun's AOT emitter layout](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L136-L160)
+
 The interpreter checks `u64` bounds at function parameters and returns, and
-implements `u64`'s `saturating_add` method. Division by zero and invalid
-`u64` boundary values produce no answer. Other type annotations are parsed
-as syntax, and ordinary integer arithmetic uses Scheme's exact integers.
-The fixture exercises the function in isolation. Executing the full compiler
-requires crate and module loading, a Rust type and memory model, and the
-JavaScriptCore backend.
+implements `u64`'s `saturating_add` and `saturating_mul` methods. Casts with
+`as` take an exact integer operand and support signed and unsigned 8-, 16-,
+32-, 64-, and 128-bit targets. `usize` and `isize` use 64 bits. Division by
+zero and invalid `u64` boundary values produce no answer. Other type
+annotations are parsed as syntax, and ordinary integer arithmetic uses
+Scheme's exact integers. [Rust numeric casts](https://doc.rust-lang.org/reference/expressions/operator-expr.html#numeric-cast),
+[Rust `u64` methods](https://doc.rust-lang.org/std/primitive.u64.html#method.saturating_mul).
+Executing the full compiler requires crate and module loading, a Rust type
+and memory model, and the JavaScriptCore backend.
 
 Run the demonstrations and the checked-in Rust source file with the Scheme launcher:
 

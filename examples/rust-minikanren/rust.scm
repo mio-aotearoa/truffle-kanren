@@ -8,7 +8,7 @@
 ;;   (array EXPRS),
 ;;   (and A B), (or A B), (not A),
 ;;   (fn PARAMS BODY), (call FN ARGS), (program DEFINITIONS BODY),
-;;   (method RECEIVER NAME ARGS), (u64 EXPR),
+;;   (method RECEIVER NAME ARGS), (cast EXPR TYPE), (u64 EXPR),
 ;;   (ref EXPR), (deref EXPR),
 ;;   (struct NAME ((FIELD EXPR) ...)), (field STRUCT FIELD),
 ;;   (variant ENUM VARIANT EXPRS),
@@ -124,6 +124,23 @@
 
 (define rust-u64-max (- (expt 2 64) 1))
 
+;; These casts operate on exact integers. The example targets 64-bit platforms.
+(define rust-integer-types
+  '((u8 8 #f) (u16 16 #f) (u32 32 #f) (u64 64 #f) (u128 128 #f) (usize 64 #f)
+    (i8 8 #t) (i16 16 #t) (i32 32 #t) (i64 64 #t) (i128 128 #t) (isize 64 #t)))
+
+(define (rust-integer-cast-goal operand type result)
+  (lambda (s)
+    (let ((value (walk operand s))
+          (target (assq (walk type s) rust-integer-types)))
+      (if (and (exact-integer? value) target)
+          (let* ((modulus (expt 2 (cadr target)))
+                 (bits (modulo value modulus)))
+            ((== result (if (and (caddr target) (>= bits (quotient modulus 2)))
+                            (- bits modulus)
+                            bits)) s))
+          '()))))
+
 (define (rust-u64? value)
   (and (exact-integer? value) (<= 0 value rust-u64-max)))
 
@@ -139,10 +156,12 @@
     (let ((a (walk receiver s))
           (name (walk method s))
           (values (rust-walk-term args s)))
-      (if (and (eq? name 'saturating_add)
+      (if (and (memq name '(saturating_add saturating_mul))
                (pair? values) (null? (cdr values))
                (rust-u64? a) (rust-u64? (car values)))
-          ((== result (min rust-u64-max (+ a (car values)))) s)
+          (let* ((b (car values))
+                 (value (if (eq? name 'saturating_add) (+ a b) (* a b))))
+            ((== result (min rust-u64-max value)) s))
           '()))))
 
 (define (rust-neg-goal operand result)
@@ -448,6 +467,10 @@
        (rust-eval receiver env rv)
        (rust-eval-list args env av)
        (rust-method-goal rv method av value)))
+    (cast (fresh (inner type iv)
+       (== expr (list 'cast inner type))
+       (rust-eval inner env iv)
+       (rust-integer-cast-goal iv type value)))
     (u64 (fresh (body)
        (== expr (list 'u64 body))
        (rust-u64-goal value #t)
@@ -886,12 +909,21 @@
                  (let ((r (parse-unary (cdr ts))))
                    (cons (list 'deref (car r)) (cdr r))))
                 (else (parse-postfix ts)))))
-           (parse-mul
+           (parse-cast
             (lambda (ts)
               (let loop ((r (parse-unary ts)))
+                (if (eq? (cadr r) 'as)
+                    (let ((type (caddr r)))
+                      (unless (assq type rust-integer-types)
+                        (error "rust: expected integer cast type" type))
+                      (loop (cons (list 'cast (car r) type) (cdddr r))))
+                    r))))
+           (parse-mul
+            (lambda (ts)
+              (let loop ((r (parse-cast ts)))
                 (let ((operator (case (cadr r) ((star) 'mul) ((slash) 'div) (else #f))))
                   (if operator
-                      (let ((right (parse-unary (cddr r))))
+                      (let ((right (parse-cast (cddr r))))
                         (loop (cons (list operator (car r) (car right)) (cdr right))))
                       r)))))
            (parse-add

@@ -139,4 +139,28 @@ public class RustMiniKanrenTest {
         assertEquals("()", query.execute(BUN_ROUND_UP + "fn main() { round_up(18446744073709551616, 8) }").toString());
         evaluate("-2", "-7 / 3");
     }
+
+    @Test
+    public void bunAotSectionSizeScalars() {
+        // Isolate the cast, index, and saturating product from plan_sections in Bun's layout.rs.
+        evaluate("(tuple 103079215128 1 18446744073709551615 0)", """
+                        fn section_bytes(count: u64, element_size: u32) -> u64 {
+                            count.saturating_mul(element_size as u64)
+                        }
+                        fn main() {
+                            let count = [7, 4294967297][1 as usize];
+                            (section_bytes(count, 24), count as u32,
+                             section_bytes(18446744073709551615, 2),
+                             section_bytes(18446744073709551615, 0))
+                        }
+                        """);
+        evaluate("(tuple 18446744073709551615 2 -1 -1 4294967300)", """
+                        fn cast_cases(signed: i32, wide: u64, largest: u64, byte: u16) {
+                            (-signed as u64, wide as u32 / 2, byte as i8 as i16,
+                             largest as isize, wide as usize)
+                        }
+                        fn main() { cast_cases(1, 4294967300, 18446744073709551615, 255) }
+                        """);
+        assertEquals(41, query.execute("_ + (4294967297 as u32)", 42).asInt());
+    }
 }
