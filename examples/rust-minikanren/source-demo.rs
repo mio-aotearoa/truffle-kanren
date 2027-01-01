@@ -1,4 +1,7 @@
 fn main() {
-    let twice = fn(x) { x + x };
-    twice(21)
+    let value = &42;
+    match *value {
+        42 => 21 + 21,
+        _ => 0
+    }
 }
