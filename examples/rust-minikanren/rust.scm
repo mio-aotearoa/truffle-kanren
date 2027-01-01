@@ -115,6 +115,18 @@
            (if s2 (list s2) '())))
         (else '())))))
 
+(define (rust-neg-goal operand result)
+  (lambda (s)
+    (let ((value (walk operand s)) (known-result (walk result s)))
+      (cond
+        ((integer? value)
+         (let ((s2 (unify result (- value) s)))
+           (if s2 (list s2) '())))
+        ((and (var? value) (integer? known-result))
+         (let ((s2 (unify value (- known-result) s)))
+           (if s2 (list s2) '())))
+        (else '())))))
+
 (define (rust-compare-goal op left right result)
   (lambda (s)
     (let ((a (walk left s)) (b (walk right s)))
@@ -256,6 +268,10 @@
        (rust-eval a env av)
        (rust-eval b env bv)
        (rust-number-goal 'mul av bv value)))
+    ((fresh (inner iv)
+       (== expr (list 'neg inner))
+       (rust-eval inner env iv)
+       (rust-neg-goal iv value)))
     ((fresh (a b av bv)
        (== expr (list 'eq a b))
        (rust-eval a env av)
@@ -688,6 +704,9 @@
                 ((eq? (car ts) 'amp)
                  (let ((r (parse-unary (cdr ts))))
                    (cons (list 'ref (car r)) (cdr r))))
+                ((eq? (car ts) 'minus)
+                 (let ((r (parse-unary (cdr ts))))
+                   (cons (list 'neg (car r)) (cdr r))))
                 ((eq? (car ts) 'star)
                  (let ((r (parse-unary (cdr ts))))
                    (cons (list 'deref (car r)) (cdr r))))
@@ -842,6 +861,10 @@
 (display "rust typed return result: ")
 (write (rust-run-source
         "fn main() -> i32 { let twice = fn(x: i32) -> i32 { x + x }; twice(21) }"))
+(newline)
+
+(display "rust negation result: ")
+(write (rust-run-source "fn main() { -21 + 63 }"))
 (newline)
 
 (display "rust synthesized AST: ")
