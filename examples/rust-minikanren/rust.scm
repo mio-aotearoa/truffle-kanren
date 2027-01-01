@@ -122,21 +122,30 @@
 (define (rust-type-declaration name items)
   (or (assoc (list 'enum name) items) (assoc (list 'struct name) items)))
 
+(define (rust-find-type-scope name scope)
+  (cond
+    ((null? scope) #f)
+    ((rust-type-declaration name (car scope)) scope)
+    (else (rust-find-type-scope name (cdr scope)))))
+
 (define (rust-path-goal type member env value)
   (lambda (s)
-    (let ((name (walk type s)) (member (walk member s)) (scope (assv #f env)))
-      (let lookup ((scope (if scope (cdr scope) '())))
-        (if (null? scope)
-            '()
-            (let* ((items (car scope)) (declaration (rust-type-declaration name items)))
-              (if declaration
-                  (let ((constant (assoc (list 'associated-const name member) items)))
-                    (cond
-                      ((and (eq? (caar declaration) 'enum) (assq member (caddr declaration)))
-                       ((rust-variant-goal name member '() env value) s))
-                      (constant ((rust-constant-goal constant scope env value) s))
-                      (else '())))
-                  (lookup (cdr scope)))))))))
+    (let* ((name (walk type s))
+           (member (walk member s))
+           (self (and (eq? name 'Self) (assq 'rust:self-type env)))
+           (name (if self (cadr self) name))
+           (outer (assv #f env))
+           (scope (if self (cddr self) (rust-find-type-scope name (if outer (cdr outer) '())))))
+      (if scope
+          (let* ((items (car scope))
+                 (enum (assoc (list 'enum name) items))
+                 (constant (assoc (list 'associated-const name member) items)))
+            (cond
+              ((and enum (assq member (caddr enum)))
+               ((rust-variant-goal name member '() (if self (list (cons #f scope)) env) value) s))
+              (constant ((rust-constant-goal constant scope env value) s))
+              (else '())))
+          '()))))
 
 (define (rust-write-binding name env value store-in store-out)
   (lambda (s)
@@ -492,6 +501,34 @@
     (hole (list hole))
     (else '())))
 
+(define (rust-impl-environment type scope hole)
+  (rust-extend 'rust:self-type (cons type scope) (rust-function-environment scope hole)))
+
+(define (rust-ambiguous-receiver-type? type scope)
+  (and (pair? scope)
+       (or (assoc (list 'ambiguous-method-type type) (car scope))
+           (rust-ambiguous-receiver-type? type (cdr scope)))))
+
+(define (rust-call-method receiver method args env result store-in store-out)
+  (lambda (s)
+    (let ((value (walk receiver s)))
+      (if (and (pair? value) (memq (car value) '(record variant)))
+          (let* ((kind (if (eq? (car value) 'record) 'struct 'enum))
+                 (type (walk (cadr value) s))
+                 (outer (assv #f env))
+                 (scopes (if outer (cdr outer) '()))
+                 (scope (rust-find-type-scope type scopes))
+                 (definition (and scope (assoc (list kind type) (car scope))
+                                  (assoc (list 'inherent-method type (walk method s)) (car scope)))))
+            (when (rust-ambiguous-receiver-type? type scopes)
+              (error "rust: ambiguous receiver type" type))
+            (if definition
+                ((rust-bind-parameters (cadr definition) (cons value (rust-walk-term args s))
+                                       (rust-impl-environment type scope (assv #t env))
+                                       (caddr definition) result store-in store-out) s)
+                ((rust-method-goal receiver method args env result store-in store-out) s)))
+          ((rust-method-goal receiver method args env result store-in store-out) s)))))
+
 (define (rust-constant-element? type value)
   (let ((integer (assq type rust-integer-types)))
     (if integer
@@ -656,7 +693,7 @@
     ((method receiver method args) (fresh (rv av store-receiver store-args)
        (rust-eval/store receiver env rv store-in store-receiver)
        (rust-eval-list args env av store-receiver store-args)
-       (rust-method-goal rv method av env value store-args store-out)))
+       (rust-call-method rv method av env value store-args store-out)))
     ((cast inner type) (fresh (iv)
        (rust-eval/store inner env iv store-in store-out)
        (rust-integer-cast-goal iv type value)))
@@ -847,6 +884,8 @@
   (loop (string->list source) '()))
 
 (define (rust-parse source)
+  (define type-names '())
+  (define ambiguous-method-types '())
   (letrec ((expect
             (lambda (ts token)
               (if (eq? (car ts) token) (cdr ts)
@@ -1053,9 +1092,15 @@
                                         (+ discriminant 1) kind (or explicit? has-explicit?)))))))))
            (add-type
             (lambda (definition definitions)
-              (if (rust-type-declaration (cadar definition) definitions)
-                  (error "rust: duplicate type" (cadar definition))
-                  (cons definition definitions))))
+              (let ((name (cadar definition)))
+                (when (rust-type-declaration name definitions)
+                  (error "rust: duplicate type" name))
+                ;; Receiver values carry a name. Track reuse even when one declaration is in a sibling block.
+                (if (memq name type-names)
+                    (unless (memq name ambiguous-method-types)
+                      (set! ambiguous-method-types (cons name ambiguous-method-types)))
+                    (set! type-names (cons name type-names)))
+                (cons definition definitions))))
            (parse-variant-constructor
             (lambda (ts)
               (let* ((enum-name (car ts))
@@ -1133,6 +1178,30 @@
               (if (assoc (car definition) definitions)
                   (error "rust: duplicate constant" (car definition))
                   (cons definition definitions))))
+           (inherent-method-tokens
+            (lambda (ts)
+              (let* ((ts (if (eq? (car ts) 'pub) (cdr ts) ts))
+                     (ts (if (eq? (car ts) 'const) (cdr ts) ts)))
+                (and (eq? (car ts) 'fn) ts))))
+           (parse-inherent-method
+            (lambda (ts type)
+              (let ((receiver (expect (cddr ts) 'lparen)))
+                (unless (and (eq? (car receiver) 'self) (memq (cadr receiver) '(comma rparen)))
+                  (error "rust: expected by-value self receiver" (car receiver)))
+                (let* ((declaration (parse-function-declaration ts))
+                       (definition (car declaration)))
+                  (when (member 'self (cdadr definition)
+                                (lambda (name param) (eq? name (if (pair? param) (cadr param) param))))
+                    (error "rust: duplicate self parameter"))
+                  (cons (cons (list 'inherent-method type (car definition)) (cdr definition))
+                        (cdr declaration))))))
+           (add-associated-item
+            (lambda (definition definitions)
+              (let* ((key (car definition))
+                     (other (if (eq? (car key) 'inherent-method) 'associated-const 'inherent-method)))
+                (when (or (assoc key definitions) (assoc (cons other (cdr key)) definitions))
+                  (error "rust: duplicate associated item" key))
+                (cons definition definitions))))
            (parse-impl-declaration
             (lambda (ts definitions)
               (let* ((type (cadr ts)) (impl (list 'impl type)))
@@ -1141,12 +1210,16 @@
                            (definitions (if (assoc impl definitions) definitions (cons (list impl) definitions))))
                   (cond
                     ((eq? (car ts) 'rbrace) (cons definitions (cdr ts)))
+                    ((inherent-method-tokens ts)
+                     => (lambda (tokens)
+                          (let ((declaration (parse-inherent-method tokens type)))
+                            (loop (cdr declaration) (add-associated-item (car declaration) definitions)))))
                     ((const-declaration? ts)
                      (let* ((declaration (parse-const-declaration ts))
                             (definition (car declaration))
                             (associated (cons (list 'associated-const type (car definition)) (cdr definition))))
-                       (loop (cdr declaration) (add-constant associated definitions))))
-                    (else (error "rust: expected associated const" (car ts))))))))
+                       (loop (cdr declaration) (add-associated-item associated definitions))))
+                    (else (error "rust: expected associated const or instance method" (car ts))))))))
            (parse-item
             (lambda (ts definitions)
               (cond
@@ -1460,7 +1533,11 @@
                    (let ((r (parse-expr ts)))
                      (expect (cdr r) 'eof)
                      (with-items definitions (car r)))))))))
-    (parse-program (rust-tokenize source))))
+    (let ((body (parse-program (rust-tokenize source))))
+      (if (null? ambiguous-method-types)
+          body
+          (list 'program (map (lambda (name) (list (list 'ambiguous-method-type name))) ambiguous-method-types)
+                body)))))
 
 (define (rust-run-source source)
   (rust-run (rust-parse source)))

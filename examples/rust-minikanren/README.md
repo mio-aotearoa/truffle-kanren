@@ -22,8 +22,14 @@ Initialized `const` items can hold integers or fixed arrays of integers or
 enum values with literal lengths. The initializer can use literals, constant
 paths, arithmetic, integer casts, and indexing. It runs in its declaration
 scope, independently of local variables and the caller's store. A struct or
-enum can declare associated constants in an `impl` block in the same item
-scope. Use `Type::CONST` to access them. [Rust constant items](https://doc.rust-lang.org/reference/items/constant-items.html) ·
+enum can declare associated constants and instance methods in an `impl` block
+in the same item scope. Use `Type::CONST` to read an associated constant.
+Methods can refer to their implementing type as `Self`. Method calls support
+a by-value `self` receiver and run in the declaration scope with the caller's
+current store. The subset accepts `pub const fn` declarations for runtime
+calls. Method dispatch
+reports ambiguity when the source declares the receiver's type name in more
+than one scope. [Rust constant items](https://doc.rust-lang.org/reference/items/constant-items.html) ·
 [Inherent implementations](https://doc.rust-lang.org/reference/items/implementations.html#inherent-implementations)
 
 Closures such as `|x| x + offset` and `|| offset` capture local bindings
@@ -51,9 +57,12 @@ An array `map` fixture also advances the running offset between sections and
 uses the captured offset after the map to compute the final aligned size.
 The layout constants case computes the 264-byte header size from `Header::WORDS`
 and casts variants from Bun's generated `ProgramList::ALL` array to section indexes.
+It also runs Bun's `byte_count` with the generated `ProgramList::element_size`
+method and `ELEMENT_SIZES` table.
 [Bun's AOT emitter layout](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L135-L160) ·
 [Section indexes](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L60-L61) ·
-[Header-size constant](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L14)
+[Header-size constant](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L14) ·
+[`byte_count`](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L162-L164)
 
 The interpreter checks `u64` bounds at function parameters and returns, and
 implements `u64`'s `saturating_add` and `saturating_mul` methods. Casts with

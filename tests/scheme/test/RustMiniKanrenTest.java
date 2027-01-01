@@ -213,6 +213,44 @@ public class RustMiniKanrenTest extends RustMiniKanrenFixture {
         assertTrue(cycle.getMessage(), cycle.getMessage().contains("rust: cyclic constant initializer"));
         PolyglotException error = assertThrows(PolyglotException.class,
                         () -> query.execute("struct S; impl S { fn value() -> i32 { 42 } } fn main() { 1 }"));
-        assertTrue(error.getMessage(), error.getMessage().contains("rust: expected associated const"));
+        assertTrue(error.getMessage(), error.getMessage().contains("rust: expected by-value self receiver"));
+    }
+
+    @Test
+    public void inherentMethodsUseTheDeclarationScopeAndCallerStore() {
+        evaluate("(tuple 42 1)", """
+                        const BIAS: u64 = 2;
+                        struct S { amount: u64 }
+                        impl S {
+                            const BIAS: u64 = BIAS;
+                            fn add(self, x: u64) -> u64 { self.amount + x + Self::BIAS }
+                        }
+                        fn main() {
+                            const BIAS: u64 = 999;
+                            let mut step = 0;
+                            let mut tick = || { step = step + 1; step };
+                            let result = S { amount: 39 }.add(tick());
+                            (result, step)
+                        }
+                        """);
+    }
+
+    @Test
+    public void inherentMethodsRejectAmbiguousReceiverTypes() {
+        PolyglotException error = assertThrows(PolyglotException.class, () -> query.execute("""
+                        fn main() {
+                            let outer = {
+                                struct S { value: i32 }
+                                impl S { fn size(self) -> i32 { self.value } }
+                                S { value: 1 }
+                            };
+                            {
+                                struct S { value: i32 }
+                                impl S { fn size(self) -> i32 { 99 } }
+                                outer.size()
+                            }
+                        }
+                        """));
+        assertTrue(error.getMessage(), error.getMessage().contains("rust: ambiguous receiver type"));
     }
 }

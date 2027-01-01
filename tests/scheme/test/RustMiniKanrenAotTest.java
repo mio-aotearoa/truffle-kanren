@@ -144,7 +144,7 @@ public class RustMiniKanrenAotTest extends RustMiniKanrenFixture {
     @Test
     public void bunAotLayoutConstants() {
         // ProgramList generated from Bun's pinned AOT schema, with attributes omitted.
-        evaluate("(tuple 264 31 0 1 13)", """
+        evaluate("(tuple 264 31 0 1 13 936 20 0)", """
                         struct Header;
                         impl Header { pub const WORDS: usize = 66; }
                         const HEADER_SIZE_IN_BYTES: usize = Header::WORDS * 4;
@@ -174,12 +174,21 @@ public class RustMiniKanrenAotTest extends RustMiniKanrenFixture {
                                 ProgramList::Entries, ProgramList::HostReads, ProgramList::RuntimeFunctions,
                                 ProgramList::WebAssemblyModules,
                             ];
+                            const ELEMENT_SIZES: [usize; 31] = [
+                                1, 4, 16, 24, 72, 12, 16, 12, 12, 64, 36, 12, 36, 104, 24, 28,
+                                12, 20, 12, 16, 16, 36, 112, 4, 16, 20, 20, 12, 12, 12, 12,
+                            ];
+                            pub const fn element_size(self) -> usize { Self::ELEMENT_SIZES[self as usize] }
                         }
                         fn section_slot(list: ProgramList) -> usize { list as usize }
+                        fn byte_count(list: ProgramList, record_count: u64) -> usize {
+                            record_count as usize * list.element_size()
+                        }
                         fn main() {
                             let lists = ProgramList::ALL;
                             (HEADER_SIZE_IN_BYTES, ProgramList::COUNT,
-                             section_slot(lists[0]), section_slot(lists[1]), section_slot(lists[13]))
+                             section_slot(lists[0]), section_slot(lists[1]), section_slot(lists[13]),
+                             byte_count(lists[13], 9), byte_count(lists[1], 5), byte_count(lists[0], 0))
                         }
                         """);
     }
