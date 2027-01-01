@@ -73,4 +73,22 @@ public class RustMiniKanrenAotTest extends RustMiniKanrenFixture {
         Value mapped = context.eval("scheme", "(import (scheme base)) '(array 42 4)");
         assertEquals(21, query.execute("[_, 2].map(|x| x + x)", mapped).asInt());
     }
+
+    @Test
+    public void bunAotArrayMapCarriesSequentialOffsets() {
+        evaluate("(tuple (array 16 52 68) 96)", BUN_ROUND_UP + """
+                        fn aligned_sections(header: u64, element_size: u32) {
+                            let mut offset = header;
+                            let totals = [3, 5, 7];
+                            let starts = [2, 0, 1].map(|list| {
+                                let start = offset;
+                                let size = (totals[list as usize] as u64).saturating_mul(element_size as u64);
+                                offset = round_up(offset.saturating_add(size), 4);
+                                start
+                            });
+                            (starts, round_up(offset, 8))
+                        }
+                        fn main() { aligned_sections(16, 5) }
+                        """);
+    }
 }

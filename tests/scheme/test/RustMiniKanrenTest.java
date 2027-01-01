@@ -106,4 +106,28 @@ public class RustMiniKanrenTest extends RustMiniKanrenFixture {
         PolyglotException error = assertThrows(PolyglotException.class, () -> query.execute("42 /* outer /* nested */"));
         assertTrue(error.getMessage(), error.getMessage().contains("rust: unterminated block comment"));
     }
+
+    @Test
+    public void assignmentsRespectLexicalLocations() {
+        evaluate("(tuple 21 42)", """
+                        fn main() {
+                            let mut x = 20;
+                            let mut increment = || { x = x + 1; x };
+                            let x = 42;
+                            (increment(), x)
+                        }
+                        """);
+        assertEquals("()", query.execute("fn main() { let mut x = 1; let x = 2; x = 3; x }").toString());
+    }
+
+    @Test
+    public void assignmentStoresAreBranchLocal() {
+        assertEquals("((#t 11) (#f 12))", branches.execute("""
+                        fn main() {
+                            let mut x = 10;
+                            if _ { x = x + 1; } else { x = x + 2; };
+                            x
+                        }
+                        """).toString());
+    }
 }

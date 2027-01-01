@@ -13,18 +13,25 @@ Boolean expressions support `&&`, `||`, and `!`, with short-circuit evaluation.
 The lexer skips line comments and nested block comments.
 Named functions can call themselves or other functions declared in their
 scope, including declarations after `main` or later in the same block.
-Closures such as `|x| x + offset` and `|| offset` capture immutable local
-bindings lexically. Fixed arrays apply `.map` to each element in order and
-return an array of the same length. Mutable captures and assignment are
-outside this subset. [Rust closures](https://doc.rust-lang.org/reference/expressions/closure-expr.html) ·
+Closures such as `|x| x + offset` and `|| offset` capture local bindings
+lexically. Fixed arrays apply `.map` to each element in order and return an
+array of the same length. [Rust closures](https://doc.rust-lang.org/reference/expressions/closure-expr.html) ·
 [Rust array `map`](https://doc.rust-lang.org/std/primitive.array.html#method.map)
+
+An initialized `let mut` local can be assigned with `name = expression`.
+Closures capture its lexical location, so successive calls see updates and
+the enclosing expression sees the final value. Each relational answer has
+its own immutable store. The interpreter models assignment to named locals.
+Assignments through references, fields, and indexes, and Rust's borrow
+checking, are outside this subset. [Rust assignment](https://doc.rust-lang.org/reference/expressions/operator-expr.html#assignment-expressions)
 
 `match` commits to the first matching arm. During backward execution, a later
 arm yields an answer only if the resulting bindings rule out every earlier arm.
 
 The test suite evaluates Bun's section alignment helper and translations
 of the section byte count and record count conversions in `plan_sections`.
-The array `map` case uses a fixed starting offset for each section.
+An array `map` fixture also advances the running offset between sections and
+uses the captured offset after the map to compute the final aligned size.
 [Bun's AOT emitter layout](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L135-L160)
 
 The interpreter checks `u64` bounds at function parameters and returns, and

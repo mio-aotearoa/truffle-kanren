@@ -19,6 +19,7 @@ public abstract class RustMiniKanrenFixture {
 
     static Context context;
     static Value query;
+    static Value branches;
 
     @BeforeClass
     public static void loadExample() throws IOException {
@@ -29,13 +30,19 @@ public abstract class RustMiniKanrenFixture {
         }
         context = Context.newBuilder("scheme").out(OutputStream.nullOutputStream()).build();
         // A raw answer distinguishes the boolean #f from an evaluation with no solution.
-        query = context.eval(Source.newBuilder("scheme", program + """
+        Value queries = context.eval(Source.newBuilder("scheme", program + """
 
-                        (lambda (source . output)
-                          (if (null? output)
-                              (run 1 (result) (rust-eval (rust-parse source) '() result))
-                              (rust-infer-source-input source (car output))))
+                        (vector
+                          (lambda (source . output)
+                            (if (null? output)
+                                (run 1 (result) (rust-eval (rust-parse source) '() result))
+                                (rust-infer-source-input source (car output))))
+                          (lambda (source)
+                            (run 2 (input result)
+                              (rust-eval (rust-parse source) (list (cons #t input)) result))))
                         """, "rust.scm").buildLiteral());
+        query = queries.getArrayElement(0);
+        branches = queries.getArrayElement(1);
     }
 
     @AfterClass
