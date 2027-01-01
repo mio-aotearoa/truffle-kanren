@@ -6,8 +6,10 @@ source syntax, then evaluates the resulting AST through relational goals.
 
 The current source syntax includes integer and boolean literals, variables,
 arithmetic, equality, `let`, `if`, blocks, typed `struct` declarations, struct
-literals, field access, and an optional `fn main` wrapper. The relational AST
-evaluator also includes tuples, references, closures, calls, and match patterns.
+literals, `enum` declarations with unit or tuple variants, `Enum::Variant`
+constructors, field access, typed function parameters, and an optional `fn main`
+wrapper. The relational AST evaluator also includes tuples, references,
+closures, calls, and match patterns.
 
 Run the checked-in source fixture with the Scheme launcher after building it:
 
@@ -48,4 +50,12 @@ forward and solve a logic hole backward:
   "struct Point { x: i32, y: i32 } fn main() { Point { x: _, y: 22 }.x }"
   42)
 ;; => 42
+```
+
+Unit and tuple enum variants participate in exact and wildcard matches:
+
+```scheme
+(rust-run-source
+  "enum Maybe { None, Some(i32) } fn main() { match Maybe::Some(42) { Maybe::Some(42) => 1, Maybe::None => 0, _ => 2 } }")
+;; => 1
 ```

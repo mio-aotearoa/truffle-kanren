@@ -7,13 +7,14 @@
 ;;   (block EXPRS), (tuple EXPRS), (index TUPLE INDEX),
 ;;   (fn PARAMS BODY), (call FN ARGS), (ref EXPR), (deref EXPR),
 ;;   (struct NAME ((FIELD EXPR) ...)), (field STRUCT FIELD),
+;;   (variant ENUM VARIANT EXPRS),
 ;;   (match EXPR (pattern BODY) ...), where patterns are (int N), (bool B),
-;;   (tuple PATTERNS), or (wildcard).
+;;   (tuple PATTERNS), (variant ENUM VARIANT PATTERNS), or (wildcard).
 ;;
 ;; This is a relational interpreter for expression-level Rust syntax. rust-eval is a relation over
 ;; expression, environment and value. It models immutable let
 ;; bindings, references as explicit values, closures, tuples, structs, field access, and match
-;; selection. Rust's
+;; selection. Unit and tuple enum variants are represented as tagged values. Rust's
 ;; borrow checker, traits, macros, modules, and unsafe operations are outside this subset.
 
 (import (scheme base)
@@ -116,9 +117,11 @@
 (define (rust-compare-goal op left right result)
   (lambda (s)
     (let ((a (walk left s)) (b (walk right s)))
-      (if (and (integer? a) (integer? b))
+      (if (and (or (and (integer? a) (integer? b))
+                   (and (boolean? a) (boolean? b)))
+               (or (eq? op 'eq) (and (integer? a) (integer? b))))
           (let ((value (case op
-                         ((eq) (= a b))
+                         ((eq) (eqv? a b))
                          ((lt) (< a b))
                          (else #f))))
             (if (eq? value #f)
@@ -147,6 +150,12 @@
      (fresh (elements)
        (== value (cons 'tuple elements))
        (rust-pattern-list (cdr pattern) elements)))
+    ((and (pair? pattern) (eq? (car pattern) 'variant))
+     (fresh (enum-name variant-name fields)
+       (== value (list 'variant enum-name variant-name fields))
+       (== enum-name (cadr pattern))
+       (== variant-name (caddr pattern))
+       (rust-pattern-list (cadddr pattern) fields)))
     (else (lambda (s) '()))))
 
 (define (rust-pattern-list patterns value)
@@ -268,6 +277,10 @@
        (== expr (list 'struct name fields))
        (rust-eval-fields fields env field-values)
        (== value (list 'record name field-values))))
+    ((fresh (enum-name variant-name args field-values)
+       (== expr (list 'variant enum-name variant-name args))
+       (rust-eval-list args env field-values)
+       (== value (list 'variant enum-name variant-name field-values))))
     ((fresh (target field tv)
        (== expr (list 'field target field))
        (rust-eval target env tv)
@@ -348,6 +361,7 @@
          (cond
            ((equal? two '(#\= #\=)) (loop (cddr cs) (cons 'eq acc)))
            ((equal? two '(#\= #\>)) (loop (cddr cs) (cons 'arrow acc)))
+           ((equal? two '(#\: #\:)) (loop (cddr cs) (cons 'scope acc)))
            ((char=? (car cs) #\+) (loop (cdr cs) (cons 'plus acc)))
            ((char=? (car cs) #\-) (loop (cdr cs) (cons 'minus acc)))
            ((char=? (car cs) #\*) (loop (cdr cs) (cons 'star acc)))
@@ -370,15 +384,60 @@
             (lambda (ts token)
               (if (eq? (car ts) token) (cdr ts)
                   (error "rust: expected" token "got" (car ts)))))
+           (parse-parameters
+            (lambda (ts)
+              (let parameter-loop ((ts ts) (names '()))
+                (if (eq? (car ts) 'rparen)
+                    (cons (reverse names) (cdr ts))
+                    (let ((name (car ts)) (rest (cdr ts)))
+                      (if (not (symbol? name))
+                          (error "rust: expected parameter" name)
+                          (let ((after-type
+                                 (if (eq? (car rest) 'colon)
+                                     (let ((typed (expect rest 'colon)))
+                                       (if (symbol? (car typed))
+                                           (cdr typed)
+                                           (error "rust: expected parameter type"
+                                                  (car typed))))
+                                     rest)))
+                            (parameter-loop (if (eq? (car after-type) 'comma)
+                                                (cdr after-type)
+                                                after-type)
+                                            (cons name names)))))))))
            (parse-pattern
             (lambda (ts)
               (cond
+                ((and (symbol? (car ts))
+                      (pair? (cdr ts))
+                      (eq? (cadr ts) 'scope))
+                 (parse-variant-pattern ts))
                 ((eq? (car ts) 'true) (cons (list 'bool #t) (cdr ts)))
                 ((eq? (car ts) 'false) (cons (list 'bool #f) (cdr ts)))
                 ((eq? (car ts) '_) (cons (list 'wildcard) (cdr ts)))
                 ((and (pair? (car ts)) (eq? (caar ts) 'num))
                  (cons (list 'int (cadar ts)) (cdr ts)))
                 (else (error "rust: expected match pattern" (car ts))))))
+           (parse-variant-pattern
+            (lambda (ts)
+              (let* ((enum-name (car ts))
+                     (after-scope (expect (cdr ts) 'scope))
+                     (variant-name (car after-scope))
+                     (rest (cdr after-scope)))
+                (if (not (eq? (car rest) 'lparen))
+                    (cons (list 'variant enum-name variant-name '()) rest)
+                    (let pattern-loop ((ts (cdr rest)) (patterns '()))
+                      (if (eq? (car ts) 'rparen)
+                          (cons (list 'variant enum-name variant-name
+                                      (reverse patterns))
+                                (cdr ts))
+                          (let ((next (parse-pattern ts)))
+                            (if (eq? (car (cdr next)) 'comma)
+                                (pattern-loop (cdr (cdr next))
+                                              (cons (car next) patterns))
+                                (let ((after (expect (cdr next) 'rparen)))
+                                  (cons (list 'variant enum-name variant-name
+                                              (reverse (cons (car next) patterns)))
+                                        after))))))))))
            (parse-match
             (lambda (ts)
               (let* ((value (parse-expr (cdr ts)))
@@ -393,6 +452,49 @@
                                              (cdr (cdr body))
                                              (cdr body))))
                         (loop after-body (cons (list (car pattern) (car body)) cases))))))))
+           (parse-enum-declaration
+            (lambda (ts)
+              (let ((name (cadr ts)))
+                (if (not (symbol? name))
+                    (error "rust: expected enum name" name)
+                    (let variant-loop ((ts (expect (cddr ts) 'lbrace)))
+                      (if (eq? (car ts) 'rbrace)
+                          (cdr ts)
+                          (let* ((variant (car ts))
+                                 (after-name (cdr ts))
+                                 (after-fields
+                                  (if (eq? (car after-name) 'lparen)
+                                      (let type-loop ((ts (cdr after-name)))
+                                        (if (eq? (car ts) 'rparen)
+                                            (cdr ts)
+                                            (type-loop (cdr ts))))
+                                      after-name)))
+                            (if (not (symbol? variant))
+                                (error "rust: expected enum variant" variant)
+                                (variant-loop (if (eq? (car after-fields) 'comma)
+                                                  (cdr after-fields)
+                                                  after-fields))))))))))
+           (parse-variant-constructor
+            (lambda (ts)
+              (let* ((enum-name (car ts))
+                     (after-scope (expect (cdr ts) 'scope))
+                     (variant-name (car after-scope))
+                     (rest (cdr after-scope)))
+                (if (not (eq? (car rest) 'lparen))
+                    (cons (list 'variant enum-name variant-name '()) rest)
+                    (let arg-loop ((ts (cdr rest)) (args '()))
+                      (if (eq? (car ts) 'rparen)
+                          (cons (list 'variant enum-name variant-name
+                                      (reverse args))
+                                (cdr ts))
+                          (let ((next (parse-expr ts)))
+                            (if (eq? (car (cdr next)) 'comma)
+                                (arg-loop (cdr (cdr next))
+                                          (cons (car next) args))
+                                (let ((after (expect (cdr next) 'rparen)))
+                                  (cons (list 'variant enum-name variant-name
+                                              (reverse (cons (car next) args)))
+                                        after))))))))))
            (parse-struct-declaration
             (lambda (ts)
               (let ((name (cadr ts)))
@@ -464,27 +566,23 @@
                          (cons (car r) (expect rest 'rparen)))))
                   ((eq? t 'fn)
                    (let* ((ts (expect (cdr ts) 'lparen))
-                          (params (let param-loop ((ts ts) (names '()))
-                                    (if (eq? (car ts) 'rparen)
-                                        (cons (reverse names) (cdr ts))
-                                        (let ((name (car ts)) (rest (cdr ts)))
-                                          (if (symbol? name)
-                                              (param-loop (if (eq? (car rest) 'comma)
-                                                              (cdr rest) rest)
-                                                          (cons name names))
-                                              (error "rust: expected parameter" name))))))
+                          (params (parse-parameters ts))
                           (body (parse-block (cdr params))))
                      (cons (list 'fn (car params) (car body)) (cdr body))))
                   ((symbol? t)
-                   (if (and (pair? (cdr ts)) (eq? (cadr ts) 'lbrace)
-                            (pair? (cddr ts))
-                            (or (eq? (caddr ts) 'rbrace)
-                                (and (symbol? (caddr ts))
-                                     (pair? (cdddr ts))
-                                     (eq? (cadddr ts) 'colon))))
-                       (parse-struct-literal t ts)
-                       (cons (if (eq? t '_) (list 'hole) (list 'var t))
-                             (cdr ts))))
+                   (cond
+                     ((and (pair? (cdr ts)) (eq? (cadr ts) 'scope))
+                      (parse-variant-constructor ts))
+                     ((and (pair? (cdr ts)) (eq? (cadr ts) 'lbrace)
+                           (pair? (cddr ts))
+                           (or (eq? (caddr ts) 'rbrace)
+                               (and (symbol? (caddr ts))
+                                    (pair? (cdddr ts))
+                                    (eq? (cadddr ts) 'colon))))
+                      (parse-struct-literal t ts))
+                     (else
+                      (cons (if (eq? t '_) (list 'hole) (list 'var t))
+                            (cdr ts)))))
                   (else (error "rust: expected expression" t))))))
            (parse-postfix
             (lambda (ts)
@@ -553,15 +651,7 @@
                              (symbol? (cadr ts)))
                         (let* ((name (cadr ts))
                                (after-name (expect (cddr ts) 'lparen))
-                               (params (let param-loop ((ts after-name) (names '()))
-                                         (if (eq? (car ts) 'rparen)
-                                             (cons (reverse names) (cdr ts))
-                                             (let ((param (car ts)) (rest (cdr ts)))
-                                               (if (symbol? param)
-                                                   (param-loop (if (eq? (car rest) 'comma)
-                                                                   (cdr rest) rest)
-                                                               (cons param names))
-                                                   (error "rust: expected function parameter" param))))))
+                               (params (parse-parameters after-name))
                                (body (parse-block (cdr params)))
                                (continuation (parse-block (cons 'lbrace (cdr body))))
                                (binding (list 'let name (list 'fn (car params) (car body))
@@ -590,7 +680,9 @@
               (let skip-structs ((ts ts))
                 (if (eq? (car ts) 'struct)
                     (skip-structs (parse-struct-declaration ts))
-                    (if (eq? (car ts) 'fn)
+                    (if (eq? (car ts) 'enum)
+                        (skip-structs (parse-enum-declaration ts))
+                        (if (eq? (car ts) 'fn)
                         (let* ((ts (expect (cdr ts) 'main))
                                (ts (expect ts 'lparen))
                                (ts (expect ts 'rparen))
@@ -599,7 +691,7 @@
                               (error "rust: trailing tokens" (cdr r))))
                         (let ((r (parse-expr ts)))
                           (if (eq? (car (cdr r)) 'eof) (car r)
-                              (error "rust: trailing tokens" (cdr r))))))))))
+                              (error "rust: trailing tokens" (cdr r)))))))))))
     (parse-program (rust-tokenize source))))
 
 (define (rust-run-source source)
@@ -650,6 +742,11 @@
 (display "rust struct result: ")
 (write (rust-run-source
         "struct Point { x: i32, y: i32 } fn main() { let p = Point { x: 20, y: 22 }; p.x + p.y }"))
+(newline)
+
+(display "rust enum result: ")
+(write (rust-run-source
+        "enum Maybe { None, Some(i32) } fn main() { match Maybe::Some(42) { Maybe::Some(42) => 1, Maybe::None => 0, _ => 2 } }"))
 (newline)
 
 (display "rust synthesized AST: ")
