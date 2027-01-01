@@ -63,3 +63,11 @@ Unit and tuple enum variants participate in exact, wildcard, and payload-binding
   "enum Maybe { None, Some(i32) } fn main() { match Maybe::Some(42) { Maybe::Some(x) => x + 1, _ => 0 } }")
 ;; => 43
 ```
+
+Tuple patterns use the same bindings:
+
+```scheme
+(rust-run-source
+  "fn main() { match (40, 2) { (x, 2) => x + 2, _ => 0 } }")
+;; => 42
+```

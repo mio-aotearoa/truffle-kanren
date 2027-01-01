@@ -151,7 +151,7 @@
     ((and (pair? pattern) (eq? (car pattern) 'tuple))
      (fresh (elements)
        (== value (cons 'tuple elements))
-       (rust-pattern-list (cdr pattern) elements)))
+       (rust-pattern-list (cadr pattern) elements)))
     ((and (pair? pattern) (eq? (car pattern) 'variant))
      (fresh (enum-name variant-name fields)
        (== value (list 'variant enum-name variant-name fields))
@@ -173,7 +173,7 @@
        (list (cons (cadr pattern) known)))
       ((and (pair? pattern) (eq? (car pattern) 'tuple)
             (pair? known) (eq? (car known) 'tuple))
-       (rust-pattern-bindings-list (cdr pattern) (cdr known) state))
+       (rust-pattern-bindings-list (cadr pattern) (cdr known) state))
       ((and (pair? pattern) (eq? (car pattern) 'variant)
             (pair? known) (eq? (car known) 'variant))
        (rust-pattern-bindings-list (cadddr pattern) (cadddr known) state))
@@ -435,6 +435,19 @@
            (parse-pattern
             (lambda (ts)
               (cond
+                ((eq? (car ts) 'lparen)
+                 (let ((first (parse-pattern (cdr ts))))
+                   (if (eq? (car (cdr first)) 'comma)
+                       (let tuple-loop ((ts (cdr (cdr first)))
+                                        (patterns (list (car first))))
+                         (let ((next (parse-pattern ts)))
+                           (if (eq? (car (cdr next)) 'comma)
+                               (tuple-loop (cdr (cdr next))
+                                           (cons (car next) patterns))
+                               (cons (list 'tuple
+                                           (reverse (cons (car next) patterns)))
+                                     (expect (cdr next) 'rparen)))))
+                       (error "rust: expected tuple pattern" (car (cdr first))))))
                 ((and (symbol? (car ts))
                       (pair? (cdr ts))
                       (eq? (cadr ts) 'scope))
@@ -782,6 +795,11 @@
 (display "rust enum binding result: ")
 (write (rust-run-source
         "enum Maybe { None, Some(i32) } fn main() { match Maybe::Some(42) { Maybe::Some(x) => x + 1, _ => 0 } }"))
+(newline)
+
+(display "rust tuple pattern result: ")
+(write (rust-run-source
+        "fn main() { match (40, 2) { (x, 2) => x + 2, _ => 0 } }"))
 (newline)
 
 (display "rust synthesized AST: ")
