@@ -33,12 +33,12 @@ public class MiniKanrenExtensionsTest {
     @Test
     public void fairDisjunctionAndShortCircuitConjunction() {
         check("((0) (1) (2))",
-                "(run 3 (q) (letrec ((nats (lambda (n) (conde ((== q n)) ((nats (+ n 1))))))) (nats 0)))");
+                        "(run 3 (q) (letrec ((nats (lambda (n) (conde ((== q n)) ((nats (+ n 1))))))) (nats 0)))");
         check("((a) (b) (c))", "(run* (q) (conde ((== q 'a)) ((== q 'b)) ((== q 'c))))");
         check("((5) (6) (5) (5) (5) (5))",
-                "(run 6 (q) (letrec ((fives (lambda (s) ((disj (== q 5) fives) s)))) (disj-conc fives (== q 6))))");
+                        "(run 6 (q) (letrec ((fives (lambda (s) ((disj (== q 5) fives) s)))) (disj-conc fives (== q 6))))");
         check("((5) (5) (6) (5) (5) (5))",
-                "(run 6 (q) (letrec ((fives (lambda (s) ((disj (== q 5) fives) s)))) (disj-conc fives fives (== q 6))))");
+                        "(run 6 (q) (letrec ((fives (lambda (s) ((disj (== q 5) fives) s)))) (disj-conc fives fives (== q 6))))");
         check("()", "(run 1 (q) (conj-sce (lambda (s) (error \"g1 ran\")) (== 1 2)))");
         check("((1))", "(run 1 (q) (conj-sce (== q 1) (== q 1)))");
     }
@@ -81,5 +81,19 @@ public class MiniKanrenExtensionsTest {
         check("()", "(run* (q) (lookupo 'c '((a . 1) (b . 2)) q))");
         check("((_.0))", "(run* (q) (freeo 'c '((a . 1) (b . 2))))");
         check("()", "(run* (q) (freeo 'a '((a . 1) (b . 2))))");
+    }
+
+    @Test
+    public void recordsRetainIdentityInSetAndAssociationListChecks() {
+        check("(((_.0)) () () ((42)) ())", """
+                        (let ()
+                          (define-record-type point (make-point x y) point?
+                            (x point-x) (y point-y))
+                          (let ((p (make-point 7 11)))
+                            (list (run* (q) (== (set p) (set p)))
+                                  (run* (q) (!ino p (set p)))
+                                  (run* (q) (freeo p (list (cons p 42))))
+                                  (run* (q) (lookupo p (list (cons p 42) (cons p 43)) q))
+                                  (run* (q) (== (set p) (set (make-point 7 11)))))))""");
     }
 }

@@ -274,7 +274,7 @@ final class MiniKanrenPrimitives {
 
     private static boolean alreadyCompared(Object left, Object right,
                     IdentityHashMap<Object, IdentityHashMap<Object, Boolean>> seen) {
-        IdentityHashMap<Object, Boolean> rights = seen.computeIfAbsent(left, ignored -> new IdentityHashMap<>());
+        IdentityHashMap<Object, Boolean> rights = seen.computeIfAbsent(left, _ -> new IdentityHashMap<>());
         return rights.put(right, Boolean.TRUE) != null;
     }
 
@@ -287,7 +287,7 @@ final class MiniKanrenPrimitives {
     private record BuildRecord(SRecordType type) {
     }
 
-    /** Deeply walks a term through a substitution and rebuilds its containers iteratively. */
+    /** Walks pairs and vectors iteratively, preserving record identity for the set and alist predicates. */
     @TruffleBoundary
     private static Object deepWalk(Object term, Object subst) {
         return deepWalk(term, subst, "%mk-deep-walk");
@@ -311,12 +311,6 @@ final class MiniKanrenPrimitives {
                     elements[i] = results.pop();
                 }
                 results.push(new SVector(elements, false));
-            } else if (task instanceof BuildRecord build) {
-                SRecord record = build.type.factory.create(build.type);
-                for (int i = build.type.fieldNames.length - 1; i >= 0; i--) {
-                    record.set(i, results.pop());
-                }
-                results.push(record);
             } else {
                 Object value = walk(task, subst, who, 2);
                 if (value instanceof SPair p) {
@@ -327,11 +321,6 @@ final class MiniKanrenPrimitives {
                     tasks.push(new BuildVector(v.length));
                     for (int i = v.length - 1; i >= 0; i--) {
                         tasks.push(v.get(i));
-                    }
-                } else if (value instanceof SRecord record) {
-                    tasks.push(new BuildRecord(record.type));
-                    for (int i = record.type.fieldNames.length - 1; i >= 0; i--) {
-                        tasks.push(record.get(i));
                     }
                 } else {
                     results.push(value);
