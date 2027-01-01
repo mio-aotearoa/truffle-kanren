@@ -4,7 +4,7 @@
 ;; Supported forms are:
 ;;   (int N), (bool B), (var NAME), (add A B), (sub A B), (mul A B), (div A B),
 ;;   (eq A B), (lt A B), (if C T F), (let NAME RHS BODY),
-;;   (let-mut NAME RHS BODY), (assign NAME RHS),
+;;   (let-mut NAME RHS BODY), (assign NAME RHS), (let-else PATTERN RHS BODY RETURN),
 ;;   (block EXPRS), (tuple EXPRS), (index TUPLE INDEX),
 ;;   (array EXPRS),
 ;;   (and A B), (or A B), (not A),
@@ -60,7 +60,11 @@
     (let* ((binding (rust-find-binding name env s))
            (bound (and binding (walk (cdr binding) s))))
       (cond
-        ((not binding) '())
+        ((not binding)
+         (let ((known (walk name s)))
+           (if (memq known '(Ok Err))
+               ((== value (list 'result-constructor known)) s)
+               '())))
         ((rust-location? bound)
          (let ((entry (assv (cdr bound) (cdr (walk store s)))))
            (if entry ((== value (cdr entry)) s) '())))
@@ -255,7 +259,7 @@
             (case name
               ((map)
                (if (and (pair? a) (eq? (car a) 'array)
-                        (pair? b) (memq (car b) '(closure function)))
+                        (pair? b) (memq (car b) '(closure function result-constructor)))
                    ((fresh (outputs)
                       (== result (cons 'array outputs))
                       (rust-map-elements (cdr a) b env outputs store-in store-out)) s)
@@ -403,7 +407,7 @@
     (let scan ((cases (walk cases s)) (earlier '()))
       (if (not (pair? cases))
           '()
-          (let* ((pattern (caar cases))
+          (let* ((pattern (walk (caar cases) s))
                  (body (cadar cases))
                  (matches ((rust-match-pattern pattern value env) s)))
             (cond
@@ -440,6 +444,10 @@
                ((rust-bind-parameters params actual-args
                                       (rust-function-environment scope hole)
                                       body result store-in store-out) s)))
+            ((and (eq? (car f) 'result-constructor)
+                  (pair? actual-args) (null? (cdr actual-args)))
+             ((conj (== result (list 'variant 'Result (cadr f) actual-args))
+                    (== store-in store-out)) s))
             (else '()))
           '()))))
 
@@ -547,6 +555,11 @@
        (== expr (list 'let-mut name rhs body))
        (rust-eval/store rhs env rv store-in store-next)
        (rust-eval-mutable-body name rv body env value store-next store-out)))
+    (let-else (fresh (pattern rhs body fallback rv store-next)
+       (== expr (list 'let-else pattern rhs body fallback))
+       (rust-eval/store rhs env rv store-in store-next)
+       (rust-match-cases rv (list (list pattern body) (list '(wildcard) fallback))
+                         value env store-next store-out)))
     (assign (fresh (name rhs rv store-next)
        (== expr (list 'assign name rhs))
        (== value 'unit)
@@ -770,11 +783,11 @@
               (if (eq? (car ts) 'return-arrow)
                   (let ((type (cadr ts)))
                     (unless (symbol? type) (error "rust: expected return type" type))
-                    (let ((body (parse-block (cddr ts))))
+                    (let ((body (parse-block-with-return (cddr ts) #t)))
                       (if (eq? type 'u64)
                           (cons (list 'u64 (car body)) (cdr body))
                           body)))
-                  (parse-block ts))))
+                  (parse-block-with-return ts #t))))
            (parse-function-declaration
             (lambda (ts)
               (let* ((after-fn (expect ts 'fn))
@@ -814,6 +827,8 @@
                       (pair? (cdr ts))
                       (eq? (cadr ts) 'scope))
                  (parse-variant-pattern ts))
+                ((and (memq (car ts) '(Ok Err)) (eq? (cadr ts) 'lparen))
+                 (parse-variant-pattern (cons 'Result (cons 'scope ts))))
                 ((eq? (car ts) 'true) (cons (list 'bool #t) (cdr ts)))
                 ((eq? (car ts) 'false) (cons (list 'bool #f) (cdr ts)))
                 ((eq? (car ts) '_) (cons (list 'wildcard) (cdr ts)))
@@ -1182,10 +1197,44 @@
                      (loop (cdr statements)
                            (list (list (car binding) (cadr binding) (caddr binding)
                                        (list 'block expressions))))))
+                  ((eq? (caar statements) 'let-else)
+                   (let ((binding (car statements)))
+                     (loop (cdr statements)
+                           (list (list 'let-else (cadr binding) (caddr binding)
+                                       (list 'block expressions) (cadddr binding))))))
                   (else
                    (loop (cdr statements) (cons (cadar statements) expressions)))))))
-           (parse-block
+           (parse-return-block
             (lambda (ts)
+              (let* ((body (expect (expect ts 'lbrace) 'return))
+                     (returned (parse-expr body))
+                     (rest (cdr returned)))
+                (cons (car returned) (expect (if (eq? (car rest) 'semi) (cdr rest) rest)
+                                             'rbrace)))))
+           (parse-let-statement
+            (lambda (ts return-allowed?)
+              (let* ((mutable? (eq? (cadr ts) 'mut))
+                     (pattern (parse-pattern (if mutable? (cddr ts) (cdr ts))))
+                     (rhs (parse-expr (expect (cdr pattern) 'assign)))
+                     (rest (cdr rhs)))
+                (if (eq? (car rest) 'else)
+                    (begin
+                      (unless (and return-allowed? (not mutable?))
+                        (error "rust: let-else requires a function-body binding without mut"))
+                      (let ((returned (parse-return-block (cdr rest))))
+                        (cons (list 'let-else (car pattern) (car rhs) (car returned))
+                              (expect (cdr returned) 'semi))))
+                    (let* ((binding (car pattern))
+                           (name (case (car binding)
+                                   ((bind) (cadr binding))
+                                   ((wildcard) '_)
+                                   (else (error "rust: expected a local binding" binding)))))
+                      (cons (list (if mutable? 'let-mut 'let) name (car rhs))
+                            (expect rest 'semi)))))))
+           (parse-block
+            (lambda (ts) (parse-block-with-return ts #f)))
+           (parse-block-with-return
+            (lambda (ts return-allowed?)
               (let loop ((ts (expect ts 'lbrace)) (statements '()) (definitions '()))
                 (cond
                   ((eq? (car ts) 'rbrace)
@@ -1199,14 +1248,8 @@
                      (loop (cdr declaration) statements
                            (add-enum (car declaration) definitions))))
                   ((eq? (car ts) 'let)
-                   (let* ((mutable? (eq? (cadr ts) 'mut))
-                          (binding (if mutable? 'let-mut 'let))
-                          (tokens (if mutable? (cddr ts) (cdr ts)))
-                          (name (car tokens))
-                          (rhs (parse-expr (expect (cdr tokens) 'assign))))
-                     (loop (expect (cdr rhs) 'semi)
-                           (cons (list binding name (car rhs)) statements)
-                           definitions)))
+                   (let ((statement (parse-let-statement ts return-allowed?)))
+                     (loop (cdr statement) (cons (car statement) statements) definitions)))
                   (else
                    (let ((r (parse-expr ts)))
                      (case (cadr r)

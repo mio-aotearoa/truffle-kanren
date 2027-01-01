@@ -78,6 +78,17 @@ public class RustMiniKanrenAotTest extends RustMiniKanrenFixture {
     }
 
     @Test
+    public void checkedSectionSizeCanReturnFromLetElse() {
+        evaluate("(tuple (variant Result Ok (4294967295)) (variant Result Err (4294967296)))", """
+                        fn section_limit(offset: u64) {
+                            let Ok(size) = u32::try_from(offset) else { return Err(offset); };
+                            Ok(size + 1)
+                        }
+                        fn main() { (section_limit(4294967294), section_limit(4294967296)) }
+                        """);
+    }
+
+    @Test
     public void bunAotArrayMapWithImmutableCaptures() {
         // Use the section size and alignment operations with a fixed starting offset.
         evaluate("(tuple (array 103079215144 88 136) 103079215144 42)", BUN_ROUND_UP + """

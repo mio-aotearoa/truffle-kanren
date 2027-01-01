@@ -27,6 +27,10 @@ checking, are outside this subset. [Rust assignment](https://doc.rust-lang.org/r
 
 `match` commits to the first matching arm. During backward execution, a later
 arm yields an answer only if the resulting bindings rule out every earlier arm.
+A binding directly in a function body can use
+`let Ok(value) = expression else { return error; };`. The failure expression
+returns from that function before the remaining statements run.
+[Rust let statements](https://doc.rust-lang.org/reference/statements.html#let-statements)
 
 The test suite evaluates Bun's section alignment helper and translations
 of the section byte count and record count conversions in `plan_sections`.
