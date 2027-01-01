@@ -128,6 +128,21 @@ public class RustMiniKanrenTest {
     }
 
     @Test
+    public void matchCommitsToTheFirstMatchingArm() {
+        evaluate("42", "match 1 { 1 => 42, _ => 99 }");
+        assertEquals("()", query.execute("match 1 { 1 => 1 / 0, _ => 99 }").toString());
+        assertEquals("#f", query.execute("match 1 { 1 => 42, _ => 99 }", 99).toString());
+        assertEquals("#f", query.execute("match (1, _) { (1, x) => 42, _ => 99 }", 99).toString());
+    }
+
+    @Test
+    public void matchInferenceChecksEarlierArms() {
+        assertTrue(query.execute("match (if !_ { 1 } else { 2 }) { 1 => 1, _ => 99 }", 99).asBoolean());
+        assertEquals(99, query.execute("match _ { 1 => 1, x => x }", 99).asInt());
+        assertEquals("#f", query.execute("match _ { 1 => 1, _ => 99 }", 99).toString());
+    }
+
+    @Test
     public void bunAotSectionAlignment() {
         evaluate("(tuple 16 16 0 24 18446744073709551608)", BUN_ROUND_UP + """
                         fn main() {

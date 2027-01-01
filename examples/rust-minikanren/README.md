@@ -13,10 +13,12 @@ Boolean expressions support `&&`, `||`, and `!`, with short-circuit evaluation.
 Named functions can call themselves or other functions declared in their
 scope, including declarations after `main` or later in the same block.
 Anonymous functions capture local bindings.
+`match` commits to the first matching arm. During backward execution, a later
+arm yields an answer only if the resulting bindings rule out every earlier arm.
 
 The test suite evaluates Bun's section alignment helper and a scalar translation
 of the section byte count and record count conversions in `plan_sections`.
-[Bun's AOT emitter layout](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L136-L160)
+[Bun's AOT emitter layout](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L135-L160)
 
 The interpreter checks `u64` bounds at function parameters and returns, and
 implements `u64`'s `saturating_add` and `saturating_mul` methods. Casts with
