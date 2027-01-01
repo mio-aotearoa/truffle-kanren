@@ -64,6 +64,20 @@ public class MiniKanrenTest {
     }
 
     @Test
+    public void backwardArithmeticRelation() {
+        check("((21))", """
+                        (let ((doubleo
+                               (lambda (x y)
+                                 (lambda (s)
+                                   (let ((x (walk x s)) (y (walk y s)))
+                                     (if (and (var? x) (integer? y) (even? y))
+                                         (let ((s2 (unify x (/ y 2) s)))
+                                           (if s2 (cons s2 (lambda () '())) '()))
+                                         '()))))))
+                          (run 1 (q) (doubleo q 42)))""");
+    }
+
+    @Test
     public void recordsAreTransparentTerms() {
         // SRFI 131's reduced syntax is R7RS-compatible for this explicit form. miniKanren treats
         // records of the same type as transparent terms, while Scheme's equal? remains
