@@ -5,9 +5,9 @@ repository's `(minikanren)` engine. It tokenizes and parses the supported
 source syntax, then evaluates the resulting AST through relational goals.
 
 The current source syntax includes integer and boolean literals, variables,
-arithmetic, equality, `let`, `if`, blocks, and an optional `fn main` wrapper.
-The relational AST evaluator also includes tuples, references, closures, calls,
-and match patterns.
+arithmetic, equality, `let`, `if`, blocks, typed `struct` declarations, struct
+literals, field access, and an optional `fn main` wrapper. The relational AST
+evaluator also includes tuples, references, closures, calls, and match patterns.
 
 Run the checked-in source fixture with the Scheme launcher after building it:
 
@@ -34,4 +34,18 @@ Source-level backward execution uses `_` as a logic hole:
   "fn main() { let twice = fn(x) { x + x }; twice(_) }"
   42)
 ;; => 21
+```
+
+Struct fields remain relational. The same source parser can run a field access
+forward and solve a logic hole backward:
+
+```scheme
+(rust-run-source
+  "struct Point { x: i32, y: i32 } fn main() { let p = Point { x: 20, y: 22 }; p.x + p.y }")
+;; => 42
+
+(rust-infer-source-input
+  "struct Point { x: i32, y: i32 } fn main() { Point { x: _, y: 22 }.x }"
+  42)
+;; => 42
 ```

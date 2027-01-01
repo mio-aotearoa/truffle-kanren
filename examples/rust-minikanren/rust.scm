@@ -6,28 +6,44 @@
 ;;   (eq A B), (lt A B), (if C T F), (let NAME RHS BODY),
 ;;   (block EXPRS), (tuple EXPRS), (index TUPLE INDEX),
 ;;   (fn PARAMS BODY), (call FN ARGS), (ref EXPR), (deref EXPR),
+;;   (struct NAME ((FIELD EXPR) ...)), (field STRUCT FIELD),
 ;;   (match EXPR (pattern BODY) ...), where patterns are (int N), (bool B),
 ;;   (tuple PATTERNS), or (wildcard).
 ;;
 ;; This is a relational interpreter for expression-level Rust syntax. rust-eval is a relation over
 ;; expression, environment and value. It models immutable let
-;; bindings, references as explicit values, closures, tuples, and match selection. Rust's
+;; bindings, references as explicit values, closures, tuples, structs, field access, and match
+;; selection. Rust's
 ;; borrow checker, traits, macros, modules, and unsafe operations are outside this subset.
 
 (import (scheme base)
+        (scheme char)
+        (scheme cxr)
         (scheme write)
         (minikanren))
 
+(define (rust-walk-term value state)
+  (let ((known (walk value state)))
+    (if (pair? known)
+        (cons (rust-walk-term (car known) state)
+              (rust-walk-term (cdr known) state))
+        known)))
+
 (define (rust-lookup name env value)
-  (cond
-    ((null? env) (lambda (s) '()))
-    ((eq? name (caar env)) (== value (cdar env)))
-    (else (rust-lookup name (cdr env) value))))
+  (lambda (s)
+    (let ((known (walk name s)))
+      (if (var? known)
+          '()
+          (let loop ((env env))
+            (cond
+              ((null? env) '())
+              ((eq? known (walk (caar env) s)) ((== value (cdar env)) s))
+              (else (loop (cdr env)))))))))
 
 (define (rust-extend name value env)
   (cons (cons name value) env))
 
-(define (rust-eval-list exprs env values)
+(define (rust-eval-list-known exprs env values)
   (cond
     ((null? exprs) (== values '()))
     (else
@@ -36,14 +52,41 @@
        (rust-eval-list (cdr exprs) env rest)
        (== values (cons value rest))))))
 
-(define (rust-eval-block exprs env value)
+(define (rust-eval-list exprs env values)
+  (lambda (s)
+    (let ((known (walk exprs s)))
+      (if (var? known)
+          '()
+          ((rust-eval-list-known known env values) s)))))
+
+(define (rust-eval-fields-known fields env values)
   (cond
-    ((null? exprs) (== value 'unit))
-    ((null? (cdr exprs)) (rust-eval (car exprs) env value))
+    ((null? fields) (== values '()))
     (else
-     (fresh (ignored)
-       (rust-eval (car exprs) env ignored)
-       (rust-eval-block (cdr exprs) env value)))))
+     (fresh (value rest)
+       (rust-eval (cadr (car fields)) env value)
+       (rust-eval-fields (cdr fields) env rest)
+       (== values (cons (cons (car (car fields)) value) rest))))))
+
+(define (rust-eval-fields fields env values)
+  (lambda (s)
+    (let ((known (walk fields s)))
+      (if (var? known)
+          '()
+          ((rust-eval-fields-known known env values) s)))))
+
+(define (rust-eval-block exprs env value)
+  (lambda (s)
+    (let ((known (walk exprs s)))
+      (if (var? known)
+          '()
+          (cond
+            ((null? known) ((== value 'unit) s))
+            ((null? (cdr known)) ((rust-eval (car known) env value) s))
+            (else
+             ((fresh (ignored)
+                (rust-eval (car known) env ignored)
+                (rust-eval-block (cdr known) env value)) s)))))))
 
 (define (rust-number-goal op left right result)
   (lambda (s)
@@ -115,23 +158,34 @@
        (rust-match-pattern (car patterns) head)
        (rust-pattern-list (cdr patterns) tail)))))
 
-(define (rust-match-cases value cases result env)
+(define (rust-match-cases-known value cases result env)
   (if (null? cases)
       (lambda (s) '())
       (let ((pattern (car (car cases)))
             (body (cadr (car cases))))
         (disj (conj (rust-match-pattern pattern value)
                     (rust-eval body env result))
-              (rust-match-cases value (cdr cases) result env)))))
+              (rust-match-cases-known value (cdr cases) result env)))))
+
+(define (rust-match-cases value cases result env)
+  (lambda (s)
+    (let ((known (walk cases s)))
+      (if (var? known)
+          '()
+          ((rust-match-cases-known value known result env) s)))))
 
 (define (rust-apply fn args result)
   (lambda (s)
-    (let ((f (walk fn s)))
-      (if (and (pair? f) (eq? (car f) 'closure))
+    (let ((f (walk fn s)) (actual-args (rust-walk-term args s)))
+      (if (and (pair? f) (eq? (car f) 'closure) (not (var? actual-args)))
           (let ((params (cadr f))
                 (body (caddr f))
                 (env (cadddr f)))
-            ((rust-bind-parameters params args env body result) s))
+            ((rust-bind-parameters (rust-walk-term params s)
+                                  actual-args
+                                  (rust-walk-term env s)
+                                  body
+                                  result) s))
           '()))))
 
 (define (rust-bind-parameters params args env body result)
@@ -143,7 +197,7 @@
                                 (rust-extend (car params) (car args) env)
                                 body result))))
 
-(define (rust-eval expr env value)
+(define (rust-eval-dispatch expr env value)
   (conde
     ((fresh (n) (== expr (list 'int n)) (== value n)))
     ((fresh (b) (== expr (list 'bool b)) (== value b)))
@@ -210,14 +264,28 @@
        (== expr (list 'deref inner))
        (rust-eval inner env iv)
        (rust-deref iv value)))
+    ((fresh (name fields field-values)
+       (== expr (list 'struct name fields))
+       (rust-eval-fields fields env field-values)
+       (== value (list 'record name field-values))))
+    ((fresh (target field tv)
+       (== expr (list 'field target field))
+       (rust-eval target env tv)
+       (fresh (record-name fields)
+         (== tv (list 'record record-name fields))
+         (rust-record-field fields field value))))
     ((fresh (inner iv cases)
        (== expr (list 'match inner cases))
        (rust-eval inner env iv)
        (rust-match-cases iv cases value env)))))
 
+(define (rust-eval expr env value)
+  (lambda (s)
+    ((rust-eval-dispatch (walk expr s) env value) s)))
+
 (define (rust-index tuple index value)
   (lambda (s)
-    (let ((t (walk tuple s)) (i (walk index s)))
+    (let ((t (rust-walk-term tuple s)) (i (walk index s)))
       (if (and (pair? t) (eq? (car t) 'tuple) (integer? i)
                (>= i 0) (< i (length (cdr t))))
           (let ((s2 (unify value (list-ref (cdr t) i) s)))
@@ -230,6 +298,19 @@
       (if (and (pair? v) (eq? (car v) 'ref))
           (let ((s2 (unify result (cadr v) s)))
             (if s2 (list s2) '()))
+          '()))))
+
+(define (rust-record-field fields field result)
+  (lambda (s)
+    (let ((known (rust-walk-term fields s)) (name (walk field s)))
+      (if (and (not (var? known)) (symbol? name))
+          (let loop ((fields known))
+            (if (null? fields)
+                '()
+                (if (eq? name (caar fields))
+                    (let ((s2 (unify result (cdar fields) s)))
+                      (if s2 (list s2) '()))
+                    (loop (cdr fields)))))
           '()))))
 
 (define (rust-run ast)
@@ -279,7 +360,9 @@
            ((char=? (car cs) #\}) (loop (cdr cs) (cons 'rbrace acc)))
            ((char=? (car cs) #\;) (loop (cdr cs) (cons 'semi acc)))
            ((char=? (car cs) #\,) (loop (cdr cs) (cons 'comma acc)))
-           (else (error "rust: unexpected character" (car cs))))))))))
+           ((char=? (car cs) #\.) (loop (cdr cs) (cons 'dot acc)))
+           ((char=? (car cs) #\:) (loop (cdr cs) (cons 'colon acc)))
+           (else (error "rust: unexpected character" (car cs))))))))
   (loop (string->list source) '()))
 
 (define (rust-parse source)
@@ -310,6 +393,48 @@
                                              (cdr (cdr body))
                                              (cdr body))))
                         (loop after-body (cons (list (car pattern) (car body)) cases))))))))
+           (parse-struct-declaration
+            (lambda (ts)
+              (let ((name (cadr ts)))
+                (if (not (symbol? name))
+                    (error "rust: expected struct name" name)
+                    (let loop ((ts (expect (cddr ts) 'lbrace)))
+                      (if (eq? (car ts) 'rbrace)
+                          (cdr ts)
+                          (let* ((field (car ts))
+                                 (after-field (expect (cdr ts) 'colon))
+                                 (after-type
+                                  (if (symbol? (car after-field))
+                                      (cdr after-field)
+                                      (error "rust: expected struct field type"
+                                             (car after-field)))))
+                            (if (not (symbol? field))
+                                (error "rust: expected struct field" field)
+                                (loop (if (eq? (car after-type) 'comma)
+                                          (cdr after-type)
+                                          after-type))))))))))
+           (parse-struct-literal
+            (lambda (name ts)
+              (let loop ((ts (expect (cdr ts) 'lbrace)) (fields '()))
+                (if (eq? (car ts) 'rbrace)
+                    (cons (list 'struct name (reverse fields)) (cdr ts))
+                    (let* ((field (car ts))
+                           (after-field (expect (cdr ts) 'colon))
+                           (r (parse-expr after-field))
+                           (after-value (cdr r)))
+                      (if (not (symbol? field))
+                          (error "rust: expected struct field" field)
+                          (cond
+                            ((eq? (car after-value) 'comma)
+                             (loop (cdr after-value)
+                                   (cons (list field (car r)) fields)))
+                            ((eq? (car after-value) 'rbrace)
+                             (cons (list 'struct name
+                                         (reverse (cons (list field (car r)) fields)))
+                                   (cdr after-value)))
+                            (else
+                             (error "rust: expected comma or closing brace"
+                                    (car after-value))))))))))
            (parse-primary
             (lambda (ts)
               (let ((t (car ts)))
@@ -351,23 +476,38 @@
                           (body (parse-block (cdr params))))
                      (cons (list 'fn (car params) (car body)) (cdr body))))
                   ((symbol? t)
-                   (cons (if (eq? t '_) (list 'hole) (list 'var t)) (cdr ts)))
+                   (if (and (pair? (cdr ts)) (eq? (cadr ts) 'lbrace)
+                            (pair? (cddr ts))
+                            (or (eq? (caddr ts) 'rbrace)
+                                (and (symbol? (caddr ts))
+                                     (pair? (cdddr ts))
+                                     (eq? (cadddr ts) 'colon))))
+                       (parse-struct-literal t ts)
+                       (cons (if (eq? t '_) (list 'hole) (list 'var t))
+                             (cdr ts))))
                   (else (error "rust: expected expression" t))))))
            (parse-postfix
             (lambda (ts)
               (let loop ((r (parse-primary ts)))
-                (if (eq? (car (cdr r)) 'lparen)
-                    (let ((args (let arg-loop ((ts (cdr (cdr r))) (values '()))
-                                  (if (eq? (car ts) 'rparen)
-                                      (cons (reverse values) (cdr ts))
-                                      (let ((next (parse-expr ts)))
-                                        (if (eq? (car (cdr next)) 'comma)
-                                            (arg-loop (cdr (cdr next))
-                                                      (cons (car next) values))
-                                            (cons (reverse (cons (car next) values))
-                                                  (expect (cdr next) 'rparen))))))))
-                      (loop (cons (list 'call (car r) (car args)) (cdr args))))
-                    r))))
+                (cond
+                  ((eq? (car (cdr r)) 'lparen)
+                   (let ((args (let arg-loop ((ts (cdr (cdr r))) (values '()))
+                                 (if (eq? (car ts) 'rparen)
+                                     (cons (reverse values) (cdr ts))
+                                     (let ((next (parse-expr ts)))
+                                       (if (eq? (car (cdr next)) 'comma)
+                                           (arg-loop (cdr (cdr next))
+                                                     (cons (car next) values))
+                                           (cons (reverse (cons (car next) values))
+                                                 (expect (cdr next) 'rparen))))))))
+                     (loop (cons (list 'call (car r) (car args)) (cdr args)))))
+                  ((eq? (car (cdr r)) 'dot)
+                   (let ((field (cadr (cdr r))))
+                     (if (symbol? field)
+                         (loop (cons (list 'field (car r) field)
+                                     (cddr (cdr r))))
+                         (error "rust: expected field name" field))))
+                  (else r)))))
            (parse-unary
             (lambda (ts)
               (cond
@@ -447,16 +587,19 @@
                                   (error "rust: expected semicolon or closing brace" (car (cdr r))))))))))))
            (parse-program
             (lambda (ts)
-              (if (eq? (car ts) 'fn)
-                  (let* ((ts (expect (cdr ts) 'main))
-                         (ts (expect ts 'lparen))
-                         (ts (expect ts 'rparen))
-                         (r (parse-block ts)))
-                    (if (eq? (car (cdr r)) 'eof) (car r)
-                        (error "rust: trailing tokens" (cdr r))))
-                  (let ((r (parse-expr ts)))
-                    (if (eq? (car (cdr r)) 'eof) (car r)
-                        (error "rust: trailing tokens" (cdr r))))))))
+              (let skip-structs ((ts ts))
+                (if (eq? (car ts) 'struct)
+                    (skip-structs (parse-struct-declaration ts))
+                    (if (eq? (car ts) 'fn)
+                        (let* ((ts (expect (cdr ts) 'main))
+                               (ts (expect ts 'lparen))
+                               (ts (expect ts 'rparen))
+                               (r (parse-block ts)))
+                          (if (eq? (car (cdr r)) 'eof) (car r)
+                              (error "rust: trailing tokens" (cdr r))))
+                        (let ((r (parse-expr ts)))
+                          (if (eq? (car (cdr r)) 'eof) (car r)
+                              (error "rust: trailing tokens" (cdr r))))))))))
     (parse-program (rust-tokenize source))))
 
 (define (rust-run-source source)
@@ -504,6 +647,11 @@
 (write (rust-run-source "fn main() { let answer = 20 + 22; answer }"))
 (newline)
 
+(display "rust struct result: ")
+(write (rust-run-source
+        "struct Point { x: i32, y: i32 } fn main() { let p = Point { x: 20, y: 22 }; p.x + p.y }"))
+(newline)
+
 (display "rust synthesized AST: ")
 (write (rust-synthesize-value 42))
 (newline)
@@ -515,5 +663,11 @@
 (display "rust inferred source hole for 42: ")
 (write (rust-infer-source-input
         "fn main() { let twice = fn(x) { x + x }; twice(_) }"
+        42))
+(newline)
+
+(display "rust inferred struct field for 42: ")
+(write (rust-infer-source-input
+        "struct Point { x: i32, y: i32 } fn main() { Point { x: _, y: 22 }.x }"
         42))
 (newline)

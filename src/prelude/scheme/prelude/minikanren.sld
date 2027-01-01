@@ -51,7 +51,7 @@
                   (s-cons (s-car stream)
                           (lambda ()
                             (step (queue-push rest
-                                              (cons 'pending (cdr stream))))))))))))
+                                              (cons 'pending (cdr stream)))))))))))
 
     (define (s-take n s)
       (if (or (and n (= n 0)) (s-null? s))
