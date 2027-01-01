@@ -159,3 +159,42 @@ Portal: [icfp23.sigplan.org/home/minikanren-2023](https://icfp23.sigplan.org/hom
 | **P2** | **Persistent Rational Tree Unification** (Domoratskiy & Boulytchev '25/'26, `arXiv:2510.03789`, `arXiv:2607.23905`) | `MiniKanrenPrimitives.java` | Optional/coexisting Martelli–Rossi persistent unification supporting cyclic closures, cyclic heap graphs, and recursive types without fragile occurs-check workarounds. |
 | **P2** | **Structured Search Traces & Tree Stepper** (*Walrus* '25, Pfingsten & Hemann '25, `arXiv:2510.15178`) | `minikanren.sld`, optional Truffle instrumentation | Diagnoses failing/diverging branches and `=/=` interactions in `rust.scm` without ad-hoc print debugging. |
 | **P3** | **Bitvector/SAT Offloading & Bidirectional AOT Lifting** (*Committing to the bit* '25, *CoCompiler* '25, *Six Ways* '24, *Fair intersection* '25) | `examples/rust-minikanren/` | Enables fast inversion of `u64` arithmetic (`round_up`, `plan_sections`) and lifting serialized Bun AOT layouts back to high-level schemas; enables multi-way join optimization and parallel `disj-conc`. |
+
+---
+
+## 4. Implemented Engine Improvements & JVM Benchmarks
+
+The following P0/P1/parallel items are now implemented and verified:
+
+- **Persistent AVL substitutions, variable-indexed `=/=` watchlists, and suspended-goal primitives (`%mk-suspend`, `%mk-pop-woken`)** in [MiniKanrenPrimitives.java](../src/builtins/scheme/builtins/MiniKanrenPrimitives.java).
+- **On-demand laziness (`delay-goal`), lazy `{Kanren}` set/alist constraints, and Kudasov's `prune` / `defrel/bank`** in [minikanren.sld](../src/prelude/scheme/prelude/minikanren.sld).
+- **Bidirectional Rust evaluation** in [rust.scm](../examples/rust-minikanren/rust.scm), including backward Bun `round_up` and backward Bun `plan_sections`.
+- **Multi-core parallel miniKanren (`ParallelKanren`)** in [ParallelKanren.java](../src/launcher/scheme/launcher/ParallelKanren.java), wired into Nix as `nix run .#parallel-kanren` (pinned directly to GraalVM CE 25.6).
+
+### Interleaved A/B Benchmark: Normal OpenJDK 25 vs. GraalVM CE 25.6 (1 to 32 Cores)
+
+Workload: solving batches of reverse Bun `plan_sections(&[_, 1, 0])` queries (inferring unknown byte section counts from output `SectionPlan` records) on a 32-core Linux host (`nproc = 32`).
+
+- **Normal JVM:** OpenJDK 25 (`25.0.5.1+2`, Truffle fallback interpreter without JVMCI/Graal)
+- **GraalVM:** GraalVM CE 25.6 (`25.0.5.1+2-jvmci-25.6-b29`, Graal Truffle JIT)
+
+#### Batch of 256 reverse `plan_sections` queries (`--warmup 2 --iters 5`, host 1-min load 40.8–55.6)
+
+| Workers | GraalVM CE 25.6 median (ms) | Normal OpenJDK 25 median (ms) | GraalVM vs. OpenJDK |
+|---:|---:|---:|---:|
+| 1 | 375 | 3,610 | **9.6× faster** |
+| 4 | 197 | 1,150 | **5.8× faster** |
+| 8 | 152 | 627 | **4.1× faster** |
+| 16 | 125 | 414 | **3.3× faster** |
+| 32 | 119 | 346 | **2.9× faster** |
+
+#### Batch of 1,024 reverse `plan_sections` queries (warmed `--iters 3`, host 1-min load 49.3–51.9)
+
+| Workers | GraalVM CE 25.6 median (ms) | Normal OpenJDK 25 median (ms) | GraalVM vs. OpenJDK |
+|---:|---:|---:|---:|
+| 1 | 1,701 | 16,468 | **9.7× faster** |
+| 32 | 419 | 1,496 | **3.6× faster** |
+
+*(Note: per `AGENTS.md` / `bench/README.md`, 1-minute host load during these runs was above 10 due to concurrent host workloads, so these are directional A/B measurements rather than idle threshold baselines. Even under heavy load, GraalVM CE 25.6 is ~9.6–9.7× faster single-threaded and **39.3× faster** at 32 cores compared to 1-core OpenJDK 25, sustaining ~2,444 reverse `plan_sections` solves/sec.)*
+
+Because GraalVM CE 25.6 is consistently ~10× faster single-threaded and 3–4× faster at 32 cores, `flake.nix`, `nix/scheme.nix`, `nix/checks.nix`, and `ParallelKanrenTest` are wired to always run on GraalVM CE 25.6 (`PATH` + `JAVA_HOME` in dev/CI shells, hardcoded `${graalvm}/bin/java` in `parallel-kanren`, and JVMCI runtime assertions in tests/checks).

@@ -128,6 +128,7 @@ unit_tests(
     },
     # The files that these read as resources.
     resources = {
+        "ParallelKanrenTest": [":rust_minikanren_fixture"],
         "PrimitiveRegistryTest": ["scheme/test/primitives.txt"],
         "RustMiniKanrenAotArrayTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenAotTest": [":rust_minikanren_fixture"],

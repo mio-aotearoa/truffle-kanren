@@ -249,4 +249,33 @@ in
       platforms = builtins.attrNames pins.graalvm.archives;
     };
   };
+
+  # `parallel-kanren`: multi-core parallel miniKanren runner pinned directly to GraalVM CE.
+  parallel-kanren = stdenv.mkDerivation {
+    pname = "parallel-kanren";
+    version = pins.graalvm.version;
+    dontUnpack = true;
+    dontConfigure = true;
+    buildPhase = ''
+      runHook preBuild
+      mkdir -p "$out/bin"
+      jars="$(find ${modulePath "jars"} -name '*.jar' | sort | paste -sd: -)"
+      cat > "$out/bin/parallel-kanren" <<EOF
+      #!${stdenv.shell}
+      exec ${graalvm}/bin/java \
+        --enable-native-access=org.graalvm.truffle,org.graalvm.shadowed.jline \
+        --sun-misc-unsafe-memory-access=allow \
+        --module-path "$jars" \
+        -m scheme.launcher/scheme.launcher.ParallelKanren "\$@"
+      EOF
+      chmod +x "$out/bin/parallel-kanren"
+      runHook postBuild
+    '';
+    dontInstall = true;
+    meta = {
+      description = "Multi-core parallel miniKanren runner on GraalVM Truffle";
+      mainProgram = "parallel-kanren";
+      platforms = builtins.attrNames pins.graalvm.archives;
+    };
+  };
 }

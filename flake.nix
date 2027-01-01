@@ -45,12 +45,13 @@
         ];
         shellHook = ''
           export JAVA_HOME="${graalvm}"
+          export PATH="${graalvm}/bin:$PATH"
         '';
       in {
         # `nix build .#scheme`, `nix run .#scheme -- file.scm`, `nix profile install .#scheme`
-        # (docs/usage.md, "Nix packages"); the same for `scheme-native`.
+        # (docs/usage.md, "Nix packages"); the same for `scheme-native` and `parallel-kanren`.
         packages = {
-          inherit (scheme) scheme scheme-native;
+          inherit (scheme) scheme scheme-native parallel-kanren;
           default = scheme.scheme;
         };
 
@@ -59,12 +60,14 @@
 
         devShells.default = pkgs.mkShell { inherit packages shellHook; };
 
-        # What CI's steps run (.buildkite/pipeline.yml): only Bazel. It brings the JDK, Python and
-        # chibi-scheme itself, and executes remotely, so this shell is a small download.
+        # What CI's steps run (.buildkite/pipeline.yml): Bazel plus the pinned GraalVM JDK so
+        # local/CI invocations always run on GraalVM rather than a fallback host OpenJDK.
         devShells.ci = pkgs.mkShellNoCC {
+          inherit shellHook;
           packages = [
             pkgs.bazelisk
             (pkgs.writeShellScriptBin "bazel" ''exec ${pkgs.bazelisk}/bin/bazelisk "$@"'')
+            graalvm
           ];
         };
 

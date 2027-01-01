@@ -13,6 +13,7 @@ let
       ../docs/usage.md
       ../docs/embedding.md
       ../docs/examples
+      ../examples/rust-minikanren/rust.scm
       ../tests/harness/harness.py
       ../tests/harness/readme.py
       ../tests/lib
@@ -34,7 +35,7 @@ let
   '';
 
   check = name: script: pkgs.runCommand "scheme-check-${name}" {
-    nativeBuildInputs = [ pkgs.python3 nixShim scheme.scheme scheme.scheme-native ];
+    nativeBuildInputs = [ pkgs.python3 nixShim scheme.scheme scheme.scheme-native scheme.parallel-kanren ];
   } ''
     # Java takes its user.home from the password database, not $HOME: the sandbox user's has no
     # cache directory, where Truffle unpacks its resources (the optimizing runtime's attach library).
@@ -73,5 +74,14 @@ in
   conformance = check "conformance" ''
     ${section "scheme" "6.10"}
     ${section "scheme-native" "6.10"}
+  '';
+
+  parallel-kanren = check "parallel-kanren" ''
+    out="$(parallel-kanren --threads 4 --batch 8 --warmup 1 --iters 1 --rust-file examples/rust-minikanren/rust.scm)"
+    echo "$out"
+    case "$out" in
+      *jvmci*) ;;
+      *) echo "parallel-kanren did not run on GraalVM JVMCI: $out" >&2; exit 1 ;;
+    esac
   '';
 }
