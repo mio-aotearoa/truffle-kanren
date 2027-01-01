@@ -21,6 +21,8 @@ The parser fixture is `source-demo.rs`. The interpreter's source entry point is
 
 The evaluator is relational in both directions. `(rust-synthesize-value 42)`
 holds the result fixed and searches for an expression AST that evaluates to it.
+`(rust-infer-double-input 42)` runs the relational function
+`fn(x) { x + x }` backward and returns `21`.
 
 The C++ directory contains a small host-language counterpart for comparing
 source execution. Neither implementation invokes an external Bun process.

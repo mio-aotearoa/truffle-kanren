@@ -47,18 +47,28 @@
 
 (define (rust-number-goal op left right result)
   (lambda (s)
-    (let ((a (walk left s)) (b (walk right s)))
-      (if (and (integer? a) (integer? b))
-          (let ((value (case op
-                         ((add) (+ a b))
-                         ((sub) (- a b))
-                         ((mul) (* a b))
-                         (else #f))))
-            (if (eq? value #f)
-                '()
-                (let ((s2 (unify result value s)))
-                  (if s2 (list s2) '()))))
-          '()))))
+    (let ((a (walk left s)) (b (walk right s)) (r (walk result s)))
+      (cond
+        ((and (integer? a) (integer? b))
+         (let ((value (case op
+                        ((add) (+ a b))
+                        ((sub) (- a b))
+                        ((mul) (* a b))
+                        (else #f))))
+           (if (eq? value #f) '()
+               (let ((s2 (unify result value s)))
+                 (if s2 (list s2) '())))))
+        ((and (eq? op 'add) (var? a) (var? b) (eq? a b) (integer? r)
+              (even? r))
+         (let ((s2 (unify a (/ r 2) s)))
+           (if s2 (list s2) '())))
+        ((and (eq? op 'add) (var? a) (integer? b) (integer? r))
+         (let ((s2 (unify a (- r b) s)))
+           (if s2 (list s2) '())))
+        ((and (eq? op 'add) (integer? a) (var? b) (integer? r))
+         (let ((s2 (unify b (- r a) s)))
+           (if s2 (list s2) '())))
+        (else '())))))
 
 (define (rust-compare-goal op left right result)
   (lambda (s)
@@ -399,6 +409,17 @@
   (let ((answers (run 1 (expr) (rust-eval expr '() value))))
     (if (null? answers) #f (car (car answers)))))
 
+(define (rust-infer-double-input output)
+  (let ((answers
+         (run 1 (input)
+           (fresh (expr)
+             (== expr
+                 (list 'call
+                       (list 'fn '(x) (list 'add (list 'var 'x) (list 'var 'x)))
+                       (list (list 'int input))))
+             (rust-eval expr '() output)))))
+    (if (null? answers) #f (car (car answers)))))
+
 ;; Demo: let bindings, closure calls, tuples, references and match.
 (define rust-demo
   '(block
@@ -419,4 +440,8 @@
 
 (display "rust synthesized AST: ")
 (write (rust-synthesize-value 42))
+(newline)
+
+(display "rust inferred fn(x) input for 42: ")
+(write (rust-infer-double-input 42))
 (newline)
