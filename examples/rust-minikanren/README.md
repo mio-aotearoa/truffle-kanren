@@ -13,6 +13,7 @@ also supported, along with unary numeric negation. The relational AST
 evaluator includes tuples, references, closures, calls, and match patterns.
 The comparison operators include `==`, `!=`, `<`, `<=`, `>`, and `>=`.
 Boolean expressions support `&&`, `||`, and `!`.
+Top-level helper functions can be declared before `main` and called from it.
 
 Run the checked-in source fixture with the Scheme launcher after building it:
 
