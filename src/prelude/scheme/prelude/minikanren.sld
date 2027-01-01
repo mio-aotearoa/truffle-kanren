@@ -2,8 +2,8 @@
   (import (scheme base)
           (only (r7rs %primitives)
                 %mk-var %mk-var? %mk-walk %mk-deep-walk %mk-unify %mk-reify
-                %mk-ground-not-equal?))
-  (export run run* fresh conde == var? walk unify reify
+                %mk-disequal %mk-disequality-residuals %mk-ground-not-equal?))
+  (export run run* fresh conde == =/= var? walk unify reify
           disj disj-conc disj-list conj conj-sce
           set? set empty-set set->list set-union set-intersection set-difference
           set-member? set-size set-empty? set-subset? set=?
@@ -82,10 +82,20 @@
 
     (define (succeed s) (s-cons s (lambda () '())))
 
-    ;; Goals are procedures over substitutions.
+    ;; Goals are procedures over search states. Custom goals can inspect and extend a state
+    ;; through walk and unify.
     (define (== u v)
       (lambda (s)
         (let ((s (unify u v s)))
+          (if s (succeed s) '()))))
+
+    ;; Tree disequality. The solver rejects circular terms and set objects, including
+    ;; those reached by walking a variable in a pending constraint.
+    ;; (run* (x y) (=/= (cons x y) '(1 . 2))) => ((_.0 _.1 (=/= ((_.0 1) (_.1 2)))))
+    ;; Each residual group lists bindings that cannot all hold together.
+    (define (=/= u v)
+      (lambda (s)
+        (let ((s (%mk-disequal u v s)))
           (if s (succeed s) '()))))
 
     (define (disj g1 g2)
@@ -148,7 +158,11 @@
 
     (define (answers n vars goal)
       (map (lambda (s)
-             (map (lambda (v) (reify v s)) vars))
+             (let ((residuals (%mk-disequality-residuals vars s)))
+               (if (null? residuals)
+                   (map (lambda (v) (reify v s)) vars)
+                   ;; Reify the answers and their constraints under the same variable names.
+                   (reify (append vars (list (cons '=/= residuals))) s))))
            (s-take n (goal '()))))
 
     (define (check-count who n)

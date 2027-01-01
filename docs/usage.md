@@ -620,6 +620,37 @@ case-lambda
 (newline)
 ```
 
+## miniKanren disequality
+
+Import `(minikanren)` to use `(=/= left right)` on finite trees. A pending
+constraint checks later bindings and rejects a branch if the two terms unify
+without adding any bindings. If unification becomes impossible, the solver
+discards the constraint. [cKanren](https://www.schemeworkshop.org/2011/papers/Alvis2011.pdf),
+[Certified Semantics for Disequality](https://minikanren.org/workshop/2020/minikanren-2020-paper6.pdf)
+
+<!-- readme: run -->
+```sh
+bazel-bin/scheme <<'SCHEME'
+(import (scheme base) (minikanren))
+
+(run* (q) (=/= q 5) (conde ((== q 5)) ((== q 6))))
+(run* (x y) (=/= (cons x y) '(1 . 2)))
+SCHEME
+```
+
+<!-- readme: output -->
+```text
+((6))
+((_.0 _.1 (=/= ((_.0 1) (_.1 2)))))
+```
+
+In the second answer, the solver forbids the combination of `x = 1` and
+`y = 2`. Each residual group lists a separate forbidden combination. A row
+without relevant residuals contains only the requested values. The solver
+signals an error on circular terms and on miniKanren set objects within a
+tree constraint. Keep terms unchanged while they participate in a search.
+Set relations such as `ino` and `disjo` handle sets.
+
 ## Debugging and profiling
 
 GraalVM's tools work on Scheme programs: breakpoints, stepping, the stack

@@ -78,6 +78,74 @@ public class MiniKanrenTest {
     }
 
     @Test
+    public void disequalityChecksLaterBindingsAndAliases() {
+        check("(((6)) ((6)) () ((6)) ((6)) ())", """
+                        (list (run* (q) (=/= q 5) (conde ((== q 5)) ((== q 6))))
+                              (run* (q) (conde ((== q 5)) ((== q 6))) (=/= q 5))
+                              (run* (q) (=/= q q))
+                              (run* (q) (=/= q (list q)) (== q 6))
+                              (run* (q)
+                                (fresh (x y)
+                                  (=/= x 5)
+                                  (== x y)
+                                  (== q y)
+                                  (conde ((== q 5)) ((== q 6)))))
+                              (run* (q)
+                                (=/= q 5)
+                                (lambda (s)
+                                  (let ((next (unify q 5 s)))
+                                    (if next (cons next (lambda () '())) '())))))""");
+    }
+
+    @Test
+    public void disequalityKeepsJointBindingsAndIsolatesBranches() {
+        check("(((1 3)) ((5) (6)))", """
+                        (list (run* (x y)
+                                (=/= (cons x y) '(1 . 2))
+                                (== x 1)
+                                (conde ((== y 2)) ((== y 3))))
+                              (run* (q)
+                                (conde ((=/= q 5) (== q 5))
+                                       ((== q 5))
+                                       ((=/= q 5) (== q 6)))))""");
+    }
+
+    @Test
+    public void disequalityReifiesRelevantResidualsWithSharedVariableNames() {
+        check("(((_.0 _.1 (=/= ((_.0 _.1))))) ((_.0 _.1 (=/= ((_.0 1) (_.1 2))))) " + "((1 _.0 (=/= ((_.0 2))))) ((_.0)) ((2 _.0)) ((_.0 _.0)) ((_.0 (=/= ((_.0 1)) ((_.0 2))))))", """
+                        (list (run* (x y) (=/= x y))
+                              (run* (x y) (=/= (cons x y) '(1 . 2)))
+                              (run* (x y) (=/= (cons x y) '(1 . 2)) (== x 1))
+                              (run* (q) (fresh (hidden) (=/= q hidden)))
+                              (run* (x y) (=/= x (list y)) (== x 2))
+                              (run* (x y) (=/= 1 2))
+                              (run 1 (q) (=/= q 1) (=/= q 2)))""");
+    }
+
+    @Test
+    public void treeDisequalityRejectsSetTermsAndPreservesOrdinarySetGoals() {
+        check("(rejected rejected rejected rejected ((_.0 #(set (1 2)) (=/= ((_.0 5))))) () ((_.0 (=/= ((_.0 7))))))", """
+                        (let ()
+                          (define-record-type item (make-item value) item? (value item-value))
+                          (define (check-domain thunk)
+                            (guard (e ((error-object? e) 'rejected)) (thunk)))
+                          (let ((cycle (cons 1 '())))
+                            (set-cdr! cycle cycle)
+                            (list (check-domain (lambda () (run* (q) (=/= q (list (set 1))))))
+                                  (check-domain (lambda () (run* (q) (=/= q 1) (== q (set 2)))))
+                                  (check-domain
+                                    (lambda ()
+                                      (run* (q)
+                                        (fresh (tag)
+                                          (=/= q (vector tag '(1)))
+                                          (== tag 'set)))))
+                                  (check-domain (lambda () (run* (q) (=/= q cycle))))
+                                  (run* (q s) (=/= q 5) (== s (set 1 2)))
+                                  (run* (q) (=/= (make-item 7) (make-item 7)))
+                                  (run* (q) (=/= (make-item q) (make-item 7))))))""");
+    }
+
+    @Test
     public void recordsAreTransparentTerms() {
         // SRFI 131's reduced syntax is R7RS-compatible for this explicit form. miniKanren treats
         // records of the same type as transparent terms, while Scheme's equal? remains
