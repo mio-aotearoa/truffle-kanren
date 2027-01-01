@@ -15,6 +15,14 @@ exports_files(["polyglot/reachability-metadata.json"])
 
 # --- JUnit (tests/scheme/test) -----------------------------------------------------------------
 
+# Put the example under the same resource prefix as the other JUnit fixtures.
+genrule(
+    name = "rust_minikanren_fixture",
+    srcs = ["//:examples/rust-minikanren/rust.scm"],
+    outs = ["rust-minikanren/rust.scm"],
+    cmd = "cp $< $@",
+)
+
 # All of it, compiled together for the lint tests (format, Checkstyle, ECJ) only.
 scheme_java_library(
     name = "scheme_test_lib",
@@ -118,9 +126,10 @@ unit_tests(
         "UpstreamUnprovidedTagTest": "upstream",
         "ValuesTest": "core",
     },
-    # The files that these read as resources: the vendored suite's, the primitives' former registry.
+    # The files that these read as resources.
     resources = {
         "PrimitiveRegistryTest": ["scheme/test/primitives.txt"],
+        "RustMiniKanrenTest": [":rust_minikanren_fixture"],
         "StackTraceTest": glob(["traces/**"]),
         "SuiteReadSyntaxTest": glob(["r7rs/**"]),
         "SyntaxRulesTest": glob(["r7rs/**"]),

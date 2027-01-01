@@ -1,0 +1,142 @@
+package scheme.test;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+
+import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.Source;
+import org.graalvm.polyglot.Value;
+import org.junit.AfterClass;
+import org.junit.BeforeClass;
+import org.junit.Test;
+
+/** Forward and backward execution through the checked-in relational Rust interpreter. */
+public class RustMiniKanrenTest {
+
+    // Bun's AOT emitter layout.rs, lines 158–160 at 8d5672c5529049f1a9a3453d07e6cd6a1564abc7.
+    private static final String BUN_ROUND_UP = """
+                    fn round_up(offset: u64, alignment: u64) -> u64 {
+                        offset.saturating_add(alignment - 1) / alignment * alignment
+                    }
+                    """;
+
+    private static Context context;
+    private static Value query;
+
+    @BeforeClass
+    public static void loadExample() throws IOException {
+        String program;
+        try (InputStream resource = RustMiniKanrenTest.class.getResourceAsStream("/rust-minikanren/rust.scm")) {
+            assertNotNull("rust-minikanren/rust.scm", resource);
+            program = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        context = Context.newBuilder("scheme").out(OutputStream.nullOutputStream()).build();
+        // A raw answer distinguishes the boolean #f from an evaluation with no solution.
+        query = context.eval(Source.newBuilder("scheme", program + """
+
+                        (lambda (source . output)
+                          (if (null? output)
+                              (run 1 (result) (rust-eval (rust-parse source) '() result))
+                              (rust-infer-source-input source (car output))))
+                        """, "rust.scm").buildLiteral());
+    }
+
+    @AfterClass
+    public static void closeContext() {
+        if (context != null) {
+            context.close();
+        }
+    }
+
+    private static void evaluate(String expected, String source) {
+        assertEquals(source, "((" + expected + "))", query.execute(source).toString());
+    }
+
+    @Test
+    public void recursionAndFalseComparisons() {
+        evaluate("120", """
+                        fn factorial(n: i32) -> i32 {
+                            if n == 0 { 1 } else { n * factorial(n - 1) }
+                        }
+                        fn main() { factorial(5) }
+                        """);
+        evaluate("#f", "1 == 2");
+        evaluate("42", "if 1 < 0 { 0 } else { 42 }");
+    }
+
+    @Test
+    public void functionItemsAreVisibleThroughoutTheirScope() {
+        evaluate("#t", """
+                        fn main() { even(4) }
+                        fn even(n: i32) -> bool {
+                            if n == 0 { true } else { odd(n - 1) }
+                        }
+                        fn odd(n: i32) -> bool {
+                            if n == 0 { false } else { even(n - 1) }
+                        }
+                        """);
+        evaluate("42", """
+                        fn main() {
+                            let answer = first();
+                            fn first() -> i32 { second() }
+                            fn second() -> i32 { 42 }
+                            answer
+                        }
+                        """);
+    }
+
+    @Test
+    public void functionItemsAndClosuresHaveDistinctScopes() {
+        evaluate("42", """
+                        fn helper() -> i32 { 42 }
+                        fn caller() -> i32 { helper() }
+                        fn main() {
+                            let helper = fn() { 99 };
+                            caller()
+                        }
+                        """);
+        evaluate("42", "fn main() { let x = 42; let closure = fn() { x }; closure() }");
+        assertEquals("()", query.execute("""
+                        fn main() {
+                            let x = 42;
+                            fn item() -> i32 { x }
+                            item()
+                        }
+                        """).toString());
+    }
+
+    @Test
+    public void infersInputThroughNamedHelper() {
+        assertEquals(21, query.execute("""
+                        fn main() { twice(_) }
+                        fn twice(x: i32) -> i32 { x + x }
+                        """, 42).asInt());
+    }
+
+    @Test
+    public void booleanOperatorsShortCircuitAndRespectPrecedence() {
+        evaluate("#f", "false && ([42][1] == 42)");
+        evaluate("#t", "true || ([42][1] == 42)");
+        evaluate("#t", "true || false && ([42][1] == 42)");
+        assertTrue(query.execute("if !_ { 1 } else { 42 }", 42).asBoolean());
+    }
+
+    @Test
+    public void bunAotSectionAlignment() {
+        evaluate("(tuple 16 16 0 24 18446744073709551608)", BUN_ROUND_UP + """
+                        fn main() {
+                            (round_up(13, 4), round_up(16, 8), round_up(0, 8),
+                             round_up(17, 8), round_up(18446744073709551615, 8))
+                        }
+                        """);
+        assertEquals("()", query.execute(BUN_ROUND_UP + "fn main() { round_up(13, 0) }").toString());
+        assertEquals("()", query.execute(BUN_ROUND_UP + "fn main() { round_up(18446744073709551616, 8) }").toString());
+        evaluate("-2", "-7 / 3");
+    }
+}

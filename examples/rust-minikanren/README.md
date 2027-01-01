@@ -7,23 +7,32 @@ source syntax, then evaluates the resulting AST through relational goals.
 The current source syntax includes integer and boolean literals, variables,
 arithmetic, equality, `let`, `if`, blocks, typed `struct` declarations, struct
 literals, `enum` declarations with unit or tuple variants, `Enum::Variant`
-constructors, field access, typed function parameters, and an optional `fn main`
-return types, and an optional `fn main` wrapper. Array literals and indexing are
-also supported, along with unary numeric negation. The relational AST
-evaluator includes tuples, references, closures, calls, and match patterns.
-The comparison operators include `==`, `!=`, `<`, `<=`, `>`, and `>=`.
-Boolean expressions support `&&`, `||`, and `!`.
-Top-level helper functions can be declared before `main` and called from it.
+constructors, field access, arrays and indexing, tuples, references, closures,
+calls, and match patterns. Integer division truncates toward zero.
+Boolean expressions support `&&`, `||`, and `!`, with short-circuit evaluation.
+Named functions can call themselves or other functions declared in their
+scope, including declarations after `main` or later in the same block.
+Anonymous functions capture local bindings.
 
-Run the checked-in source fixture with the Scheme launcher after building it:
+The test suite evaluates the [section alignment helper from Bun's AOT emitter](
+https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L158-L160).
+The interpreter checks `u64` bounds at function parameters and returns, and
+implements `u64`'s `saturating_add` method. Division by zero and invalid
+`u64` boundary values produce no answer. Other type annotations are parsed
+as syntax, and ordinary integer arithmetic uses Scheme's exact integers.
+The fixture exercises the function in isolation. Executing the full compiler
+requires crate and module loading, a Rust type and memory model, and the
+JavaScriptCore backend.
+
+Run the demonstrations and the checked-in Rust source file with the Scheme launcher:
 
 ```sh
 bazel build //:scheme
 bazel-bin/scheme examples/rust-minikanren/rust.scm
+bazel-bin/scheme examples/rust-minikanren/rust.scm examples/rust-minikanren/source-demo.rs
 ```
 
-The parser fixture is `source-demo.rs`. The interpreter's source entry point is
-`(rust-run-source source)`.
+The Scheme entry point for source held in a string is `(rust-run-source source)`.
 
 The evaluator is relational in both directions. `(rust-synthesize-value 42)`
 holds the result fixed and searches for an expression AST that evaluates to it.

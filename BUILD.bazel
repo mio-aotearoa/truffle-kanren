@@ -13,6 +13,7 @@ exports_files([
     "docs/plan.md",
     "docs/srfi.md",
     "docs/usage.md",
+    "examples/rust-minikanren/rust.scm",
     "flake.nix",
     "maven_install.json",
     "nix/packages.json",
