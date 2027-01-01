@@ -2,6 +2,14 @@
 # became an enum (design.md D17, "The primitives' registry"): name, minArgs, maxArgs (-1: any),
 # returnsValue, allocates (scheme.runtime.Allocations), the class of its node.
 # PrimitiveRegistryTest checks that each is still registered so.
+%mk-var 0 0 true 1 scheme.builtins.MiniKanrenPrimitives$MakeVar
+%mk-var? 1 1 true 0 scheme.builtins.MiniKanrenPrimitives$IsVar
+%mk-var-id 1 1 true 0 scheme.builtins.MiniKanrenPrimitives$VarId
+%mk-walk 2 2 true 0 scheme.builtins.MiniKanrenPrimitives$Walk
+%mk-deep-walk 2 2 true 1 scheme.builtins.MiniKanrenPrimitives$DeepWalk
+%mk-unify 3 3 true 2 scheme.builtins.MiniKanrenPrimitives$Unify
+%mk-reify 2 2 true 1 scheme.builtins.MiniKanrenPrimitives$Reify
+%mk-ground-not-equal? 3 3 true 0 scheme.builtins.MiniKanrenPrimitives$GroundNotEqual
 + 0 -1 true 1 scheme.builtins.NumberPrimitives$Add
 - 1 -1 true 1 scheme.builtins.NumberPrimitives$Sub
 * 0 -1 true 1 scheme.builtins.NumberPrimitives$Mul

@@ -696,7 +696,9 @@
                    (let* ((c (parse-expr (cdr ts)))
                           (then (parse-block (cdr c)))
                           (rest (expect (cdr then) 'else))
-                          (otherwise (parse-block rest)))
+                          (otherwise (if (eq? (car rest) 'if)
+                                         (parse-primary rest)
+                                         (parse-block rest))))
                      (cons (list 'if (car c) (car then) (car otherwise)) (cdr otherwise))))
                   ((and (pair? t) (eq? (car t) 'num))
                    (cons (list 'int (cadr t)) (cdr ts)))
@@ -949,6 +951,10 @@
 
 (display "rust boolean logic result: ")
 (write (rust-run-source "fn main() { true && !false }"))
+(newline)
+
+(display "rust else-if result: ")
+(write (rust-run-source "fn main() { if false { 1 } else if true { 42 } else { 0 } }"))
 (newline)
 
 (display "rust synthesized AST: ")

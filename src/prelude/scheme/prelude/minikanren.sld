@@ -1,7 +1,8 @@
 (define-library (minikanren)
   (import (scheme base)
           (only (r7rs %primitives)
-                %mk-var %mk-var? %mk-walk %mk-unify %mk-reify))
+                %mk-var %mk-var? %mk-walk %mk-deep-walk %mk-unify %mk-reify
+                %mk-ground-not-equal?))
   (export run run* fresh conde == var? walk unify reify
           disj disj-conc disj-list conj conj-sce
           set? set empty-set set->list set-union set-intersection set-difference
@@ -274,21 +275,18 @@
 
     ;; Deep walk for the constraint goals that inspect values.
     (define (minikanren-deep-walk term s)
-      (let ((v (walk term s)))
-        (cond
-          ((var? v) v)
-          ((pair? v) (cons (minikanren-deep-walk (car v) s)
-                           (minikanren-deep-walk (cdr v) s)))
-          ((vector? v)
-           (list->vector (map (lambda (x) (minikanren-deep-walk x s))
-                              (vector->list v))))
-          (else v))))
+      (%mk-deep-walk term s))
 
     (define (goal-not-equal a b)
+      ;; This is the existing ground disequality predicate. cKanren's delayed disequality store
+      ;; would retain prohibited substitutions for later propagation; the Java primitive below
+      ;; accelerates this ground case while set terms keep their extensional equality here.
       (lambda (s)
         (let ((va (minikanren-deep-walk a s)) (vb (minikanren-deep-walk b s)))
           (if (and (not (var? va)) (not (var? vb))
-                   (not (set-element-equal? va vb)))
+                   (if (or (set-object? va) (set-object? vb))
+                       (not (set-element-equal? va vb))
+                       (%mk-ground-not-equal? va vb s)))
               (succeed s)
               '()))))
 

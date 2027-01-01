@@ -52,8 +52,10 @@ final class MiniKanrenPrimitives {
         IS_VAR("%mk-var?", 1, 1),
         VAR_ID("%mk-var-id", 1, 1),
         WALK("%mk-walk", 2, 2),
+        DEEP_WALK("%mk-deep-walk", 2, 2, Result.NEW_OBJECT),
         UNIFY("%mk-unify", 3, 3, Result.NEW_LIST),
-        REIFY("%mk-reify", 2, 2, Result.NEW_OBJECT);
+        REIFY("%mk-reify", 2, 2, Result.NEW_OBJECT),
+        GROUND_NOT_EQUAL("%mk-ground-not-equal?", 3, 3);
 
         final PrimitiveSpec spec;
 
@@ -80,10 +82,14 @@ final class MiniKanrenPrimitives {
                     return new VarId();
                 case WALK:
                     return new Walk();
+                case DEEP_WALK:
+                    return new DeepWalk();
                 case UNIFY:
                     return new Unify();
                 case REIFY:
                     return new Reify();
+                case GROUND_NOT_EQUAL:
+                    return new GroundNotEqual();
                 default:
                     throw new AssertionError(this);
             }
@@ -200,7 +206,7 @@ final class MiniKanrenPrimitives {
     /** Unifies {@code u} and {@code v} under {@code subst}: the extended substitution, or #f. */
     @TruffleBoundary
     private static Object unify(Object u, Object v, Object subst) {
-        checkSubstitution(subst, "unify", 3);
+        checkSubstitution(subst, "%mk-unify", 3);
         Object s = subst;
         Deque<Object> stack = new ArrayDeque<>();
         IdentityHashMap<Object, IdentityHashMap<Object, Boolean>> seen = new IdentityHashMap<>();
@@ -209,8 +215,8 @@ final class MiniKanrenPrimitives {
         while (!stack.isEmpty()) {
             Object a = stack.pop();
             Object b = stack.pop();
-            Object x = walk(a, s, "unify", 3);
-            Object y = walk(b, s, "unify", 3);
+            Object x = walk(a, s, "%mk-unify", 3);
+            Object y = walk(b, s, "%mk-unify", 3);
             if (x == y) {
                 continue;
             }
@@ -218,12 +224,12 @@ final class MiniKanrenPrimitives {
                 continue;
             }
             if (isVar(x)) {
-                if (occurs(x, y, s, "unify", 3)) {
+                if (occurs(x, y, s, "%mk-unify", 3)) {
                     return Boolean.FALSE;
                 }
                 s = new SPair(new SPair(x, y), s);
             } else if (isVar(y)) {
-                if (occurs(y, x, s, "unify", 3)) {
+                if (occurs(y, x, s, "%mk-unify", 3)) {
                     return Boolean.FALSE;
                 }
                 s = new SPair(new SPair(y, x), s);
@@ -267,7 +273,7 @@ final class MiniKanrenPrimitives {
     }
 
     private static boolean alreadyCompared(Object left, Object right,
-            IdentityHashMap<Object, IdentityHashMap<Object, Boolean>> seen) {
+                    IdentityHashMap<Object, IdentityHashMap<Object, Boolean>> seen) {
         IdentityHashMap<Object, Boolean> rights = seen.computeIfAbsent(left, ignored -> new IdentityHashMap<>());
         return rights.put(right, Boolean.TRUE) != null;
     }
@@ -281,10 +287,72 @@ final class MiniKanrenPrimitives {
     private record BuildRecord(SRecordType type) {
     }
 
+    /** Deeply walks a term through a substitution and rebuilds its containers iteratively. */
+    @TruffleBoundary
+    private static Object deepWalk(Object term, Object subst) {
+        return deepWalk(term, subst, "%mk-deep-walk");
+    }
+
+    @TruffleBoundary
+    private static Object deepWalk(Object term, Object subst, String who) {
+        checkSubstitution(subst, who, 2);
+        Deque<Object> tasks = new ArrayDeque<>();
+        Deque<Object> results = new ArrayDeque<>();
+        tasks.push(term);
+        while (!tasks.isEmpty()) {
+            Object task = tasks.pop();
+            if (task instanceof BuildPair) {
+                Object cdr = results.pop();
+                Object car = results.pop();
+                results.push(new SPair(car, cdr));
+            } else if (task instanceof BuildVector build) {
+                Object[] elements = new Object[build.length];
+                for (int i = build.length - 1; i >= 0; i--) {
+                    elements[i] = results.pop();
+                }
+                results.push(new SVector(elements, false));
+            } else if (task instanceof BuildRecord build) {
+                SRecord record = build.type.factory.create(build.type);
+                for (int i = build.type.fieldNames.length - 1; i >= 0; i--) {
+                    record.set(i, results.pop());
+                }
+                results.push(record);
+            } else {
+                Object value = walk(task, subst, who, 2);
+                if (value instanceof SPair p) {
+                    tasks.push(new BuildPair());
+                    tasks.push(p.cdr);
+                    tasks.push(p.car);
+                } else if (value instanceof SVector v) {
+                    tasks.push(new BuildVector(v.length));
+                    for (int i = v.length - 1; i >= 0; i--) {
+                        tasks.push(v.get(i));
+                    }
+                } else if (value instanceof SRecord record) {
+                    tasks.push(new BuildRecord(record.type));
+                    for (int i = record.type.fieldNames.length - 1; i >= 0; i--) {
+                        tasks.push(record.get(i));
+                    }
+                } else {
+                    results.push(value);
+                }
+            }
+        }
+        return results.pop();
+    }
+
+    /** Disequality for terms whose set-specific equality has already been excluded by Scheme. */
+    @TruffleBoundary
+    private static boolean groundNotEqual(Object left, Object right, Object subst) {
+        checkSubstitution(subst, "%mk-ground-not-equal?", 3);
+        return !ControlPrimitives.Equal.equal(deepWalk(left, subst, "%mk-ground-not-equal?"),
+                        deepWalk(right, subst, "%mk-ground-not-equal?"));
+    }
+
     /** Reifies {@code term} under {@code subst}: unbound variables become symbols _.0, _.1, ... */
     @TruffleBoundary
     private static Object reify(Object term, Object subst, SchemeContext context) {
-        checkSubstitution(subst, "reify", 2);
+        checkSubstitution(subst, "%mk-reify", 2);
         Map<Long, Long> canonical = new HashMap<>();
         Deque<Object> tasks = new ArrayDeque<>();
         Deque<Object> results = new ArrayDeque<>();
@@ -308,7 +376,7 @@ final class MiniKanrenPrimitives {
                 }
                 results.push(record);
             } else {
-                Object value = walk(task, subst, "reify", 2);
+                Object value = walk(task, subst, "%mk-reify", 2);
                 if (isVar(value)) {
                     long id = varId((SVector) value);
                     Long index = canonical.get(id);
@@ -357,7 +425,7 @@ final class MiniKanrenPrimitives {
         @Override
         public Object invoke(Object[] args) {
             if (!isVar(args[1])) {
-                throw SchemeError.argument("var-id", 1, "logic variable", args[1]);
+                throw SchemeError.argument("%mk-var-id", 1, "logic variable", args[1]);
             }
             return varId((SVector) args[1]);
         }
@@ -366,7 +434,14 @@ final class MiniKanrenPrimitives {
     static final class Walk extends PrimitiveNode {
         @Override
         public Object invoke(Object[] args) {
-            return walk(args[1], args[2], "walk", 2);
+            return walk(args[1], args[2], "%mk-walk", 2);
+        }
+    }
+
+    static final class DeepWalk extends PrimitiveNode {
+        @Override
+        public Object invoke(Object[] args) {
+            return deepWalk(args[1], args[2]);
         }
     }
 
@@ -381,6 +456,13 @@ final class MiniKanrenPrimitives {
         @Override
         public Object invoke(Object[] args) {
             return reify(args[1], args[2], SchemeContext.get(this));
+        }
+    }
+
+    static final class GroundNotEqual extends PrimitiveNode {
+        @Override
+        public Object invoke(Object[] args) {
+            return groundNotEqual(args[1], args[2], args[3]);
         }
     }
 }

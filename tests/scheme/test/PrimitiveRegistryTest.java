@@ -77,7 +77,7 @@ public class PrimitiveRegistryTest {
                 before++;
             }
         }
-        assertEquals(283, before);
+        assertEquals(291, before);
     }
 
     /** A primitive's factory makes a new node each time: a call site runs a node of its own. */
@@ -115,6 +115,14 @@ public class PrimitiveRegistryTest {
                     > (> 1 2)
                     <= (<= 1 2)
                     >= (>= 1 2)
+                    %mk-var (%mk-var)
+                    %mk-var? (%mk-var? 1)
+                    %mk-var-id (%mk-var-id (%mk-var))
+                    %mk-walk (%mk-walk 1 '())
+                    %mk-deep-walk (%mk-deep-walk '(1) '())
+                    %mk-unify (%mk-unify 1 1 '())
+                    %mk-reify (%mk-reify 1 '())
+                    %mk-ground-not-equal? (%mk-ground-not-equal? 1 2 '())
                     number? (number? 1)
                     complex? (complex? 1)
                     real? (real? 1)
