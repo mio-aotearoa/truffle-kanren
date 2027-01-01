@@ -1,4 +1,4 @@
-;; A small JavaScript interpreter in Scheme with the miniKanren engine.
+;; A small JavaScript/Bun interpreter in Scheme with the miniKanren engine.
 ;;
 ;;   tokenize -> parse -> relational evaluator (miniKanren goals)
 ;;
@@ -533,6 +533,12 @@
            (if (and (string? k) (string=? k "log"))
                (unify-result val (cons 'builtin 'log) s)
                (mk-fail))))
+        ((and (pair? o) (eq? (car o) 'builtin) (eq? (cdr o) 'Bun))
+         (let ((k (walk keyv s)))
+           (cond
+             ((and (string? k) (string=? k "version"))
+              (unify-result val "miniKanren-bun" s))
+             (else (mk-fail)))))
         (else (mk-fail))))))
 
 (define (member-set-goal objv keyv vv store newstore)
@@ -835,8 +841,9 @@
 ;; Top level
 ;; ---------------------------------------------------------------------------
 
-(define initial-env (list (cons 'console 0)))
-(define initial-store (list (cons 0 (cons 'builtin 'console))))
+(define initial-env (list (cons 'console 0) (cons 'Bun 1)))
+(define initial-store (list (cons 0 (cons 'builtin 'console))
+                            (cons 1 (cons 'builtin 'Bun))))
 
 (define (run-js source)
   (let ((ast (js-parse (js-tokenize source))))
@@ -848,6 +855,10 @@
       (if (null? answers)
           (error "js: no answer")
           (car (car answers))))))
+
+;; Bun is interpreted as a JavaScript host object inside the relational evaluator. This keeps the
+;; engine self-contained: no external Bun process or JavaScript runtime is invoked.
+(define run-bun run-js)
 
 (define (display-js-result lines)
   (for-each (lambda (line) (display line) (newline)) lines))
@@ -893,3 +904,6 @@
    console.log(o.name, o.n);
    var f = (x) => x * x;
    console.log(f(9));")
+
+(run-demo "Bun host object"
+  "console.log(Bun.version);")
