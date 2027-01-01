@@ -8,7 +8,8 @@ The current source syntax includes integer and boolean literals, variables,
 arithmetic, equality, `let`, `if`, blocks, typed `struct` declarations, struct
 literals, `enum` declarations with unit or tuple variants, `Enum::Variant`
 constructors, field access, typed function parameters, and an optional `fn main`
-wrapper. Array literals and indexing are also supported. The relational AST
+return types, and an optional `fn main` wrapper. Array literals and indexing are
+also supported. The relational AST
 evaluator includes tuples, references, closures, calls, and match patterns.
 
 Run the checked-in source fixture with the Scheme launcher after building it:

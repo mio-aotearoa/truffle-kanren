@@ -394,6 +394,7 @@
          (cond
            ((equal? two '(#\= #\=)) (loop (cddr cs) (cons 'eq acc)))
            ((equal? two '(#\= #\>)) (loop (cddr cs) (cons 'arrow acc)))
+           ((equal? two '(#\- #\>)) (loop (cddr cs) (cons 'arrow acc)))
            ((equal? two '(#\: #\:)) (loop (cddr cs) (cons 'scope acc)))
            ((char=? (car cs) #\+) (loop (cdr cs) (cons 'plus acc)))
            ((char=? (car cs) #\-) (loop (cdr cs) (cons 'minus acc)))
@@ -439,6 +440,14 @@
                                                 (cdr after-type)
                                                 after-type)
                                             (cons name names)))))))))
+           (parse-return-type
+            (lambda (ts)
+              (if (eq? (car ts) 'arrow)
+                  (let ((typed (expect ts 'arrow)))
+                    (if (symbol? (car typed))
+                        (cdr typed)
+                        (error "rust: expected return type" (car typed))))
+                  ts)))
            (parse-pattern
             (lambda (ts)
               (cond
@@ -629,7 +638,7 @@
                   ((eq? t 'fn)
                    (let* ((ts (expect (cdr ts) 'lparen))
                           (params (parse-parameters ts))
-                          (body (parse-block (cdr params))))
+                          (body (parse-block (parse-return-type (cdr params)))))
                      (cons (list 'fn (car params) (car body)) (cdr body))))
                   ((symbol? t)
                    (cond
@@ -719,7 +728,7 @@
                         (let* ((name (cadr ts))
                                (after-name (expect (cddr ts) 'lparen))
                                (params (parse-parameters after-name))
-                               (body (parse-block (cdr params)))
+                               (body (parse-block (parse-return-type (cdr params))))
                                (continuation (parse-block (cons 'lbrace (cdr body))))
                                (binding (list 'let name (list 'fn (car params) (car body))
                                               (car continuation))))
@@ -753,7 +762,7 @@
                         (let* ((ts (expect (cdr ts) 'main))
                                (ts (expect ts 'lparen))
                                (ts (expect ts 'rparen))
-                               (r (parse-block ts)))
+                               (r (parse-block (parse-return-type ts))))
                           (if (eq? (car (cdr r)) 'eof) (car r)
                               (error "rust: trailing tokens" (cdr r))))
                         (let ((r (parse-expr ts)))
@@ -828,6 +837,11 @@
 
 (display "rust array result: ")
 (write (rust-run-source "fn main() { let xs = [40, 2]; xs[0] + xs[1] }"))
+(newline)
+
+(display "rust typed return result: ")
+(write (rust-run-source
+        "fn main() -> i32 { let twice = fn(x: i32) -> i32 { x + x }; twice(21) }"))
 (newline)
 
 (display "rust synthesized AST: ")
