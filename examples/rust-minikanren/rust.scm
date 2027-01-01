@@ -6,7 +6,7 @@
 ;;   (eq A B), (lt A B), (if C T F), (let NAME RHS BODY),
 ;;   (let-mut NAME RHS BODY), (assign NAME RHS), (let-else PATTERN RHS BODY RETURN),
 ;;   (block EXPRS), (tuple EXPRS), (index TUPLE INDEX),
-;;   (array EXPRS),
+;;   (array EXPRS), (array-repeat EXPR LENGTH),
 ;;   (and A B), (or A B), (not A),
 ;;   (fn PARAMS BODY), (call FN ARGS), (program DEFINITIONS BODY),
 ;;   (method RECEIVER NAME ARGS), (cast EXPR TYPE), (try-from EXPR TYPE), (u64 EXPR),
@@ -617,6 +617,26 @@
       (conj (rust-eval (cadddr definition) env value)
             (rust-constant-result-goal (caddr definition) value)))))
 
+;; make-list takes an exact length between zero and Java's Integer.MAX_VALUE.
+(define rust-array-repeat-limit 2147483647)
+
+(define (rust-array-repeat-goal operand length env result store-in store-out)
+  (let* ((scope (assv #f env))
+         (self (assq 'rust:self-type env))
+         (active (assq 'rust:active-constants env))
+         (items (rust-function-environment (if scope (cdr scope) '()) #f))
+         (items (if self (cons self items) items))
+         (items (if active (cons active items) items)))
+    (fresh (size)
+      (rust-eval length items size)
+      (lambda (s)
+        (let ((count (walk size s)))
+          (if (and (exact-integer? count) (<= 0 count rust-array-repeat-limit))
+              ((fresh (element)
+                 (rust-eval/store operand env element store-in store-out)
+                 (== result (cons 'array (make-list count element)))) s)
+              '()))))))
+
 (define (rust-program-goal definitions body env value store-in store-out)
   (lambda (s)
     (let ((items (walk definitions s))
@@ -731,6 +751,8 @@
     ((array exprs) (fresh (values)
        (rust-eval-list exprs env values store-in store-out)
        (== value (cons 'array values))))
+    ((array-repeat operand length)
+       (rust-array-repeat-goal operand length env value store-in store-out))
     ((index tuple index) (fresh (tv iv store-next)
        (rust-eval/store tuple env tv store-in store-next)
        (rust-eval/store index env iv store-next store-out)
@@ -835,7 +857,7 @@
   (case (car expr)
     ((int var path) #t)
     ((neg cast) (rust-constant-expression? (cadr expr)))
-    ((add sub mul div index)
+    ((add sub mul div index array-repeat)
      (and (rust-constant-expression? (cadr expr)) (rust-constant-expression? (caddr expr))))
     ((array) (not (memq #f (map rust-constant-expression? (cadr expr)))))
     (else #f)))
@@ -1191,11 +1213,19 @@
                 (if (eq? (car ts) 'rbracket)
                     (cons (list 'array (reverse values)) (cdr ts))
                     (let ((next (parse-expr ts)))
-                      (if (eq? (car (cdr next)) 'comma)
-                          (array-loop (cdr (cdr next))
-                                      (cons (car next) values))
-                          (cons (list 'array (reverse (cons (car next) values)))
-                                (expect (cdr next) 'rbracket))))))))
+                      (case (cadr next)
+                        ((comma)
+                         (array-loop (cddr next) (cons (car next) values)))
+                        ((semi)
+                         (unless (null? values) (error "rust: expected a single repeat operand"))
+                         (let ((length (parse-expr (cddr next))))
+                           (unless (rust-constant-expression? (car length))
+                             (error "rust: expected a constant array repeat length"))
+                           (cons (list 'array-repeat (car next) (car length))
+                                 (expect (cdr length) 'rbracket))))
+                        (else
+                         (cons (list 'array (reverse (cons (car next) values)))
+                               (expect (cdr next) 'rbracket)))))))))
            (parse-field-declarations
             (lambda (ts)
               (let loop ((ts (expect ts 'lbrace)) (fields '()))

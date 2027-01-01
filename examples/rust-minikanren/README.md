@@ -37,6 +37,12 @@ lexically. Fixed arrays apply `.map` to each element in order and return an
 array of the same length. [Rust closures](https://doc.rust-lang.org/reference/expressions/closure-expr.html) ·
 [Rust array `map`](https://doc.rust-lang.org/std/primitive.array.html#method.map)
 
+`[value; length]` repeats a value using a constant length expression, such as
+`ProgramList::COUNT`. An ordinary value expression runs once in the current
+store, including when the length is zero. Repeat lengths use Scheme's
+`make-list` range of 0 through 2,147,483,647.
+[Rust array expressions](https://doc.rust-lang.org/reference/expressions/array-expr.html#array-expressions)
+
 An initialized `let mut` local can be assigned with `name = expression`.
 Closures capture its lexical location, so successive calls see updates and
 the enclosing expression sees the final value. Each relational answer has

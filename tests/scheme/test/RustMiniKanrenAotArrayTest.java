@@ -9,6 +9,43 @@ import org.junit.Test;
 public class RustMiniKanrenAotArrayTest extends RustMiniKanrenFixture {
 
     @Test
+    public void initializesBunRunningCountsUsingTheSchemaLength() {
+        // The initializer from Bun's set_first_indices, with the generated ProgramList count.
+        evaluate("(array" + " 0".repeat(31) + ")", """
+                        enum ProgramList { Bytes }
+                        impl ProgramList { const COUNT: usize = 31; }
+                        fn main() {
+                            let mut running = [0; ProgramList::COUNT];
+                            running
+                        }
+                        """);
+    }
+
+    @Test
+    public void arrayRepetitionEvaluatesTheOperandOnceEvenAtLengthZero() {
+        evaluate("(tuple (array 1 1) (array) 2)", """
+                        const COUNT: usize = 2;
+                        fn main() {
+                            let mut x = 0;
+                            let twice = [{ x = x + 1; x }; COUNT];
+                            let empty = [{ x = x + 1; x }; 0];
+                            (twice, empty, x)
+                        }
+                        """);
+        evaluate("(array 7 7 7)", "const VALUES: [u8; 3] = [7; 3]; fn main() { VALUES }");
+        assertEquals(42, query.execute("fn main() { let xs = [_; 2]; xs[0] + xs[1] }", 84).asInt());
+    }
+
+    @Test
+    public void arrayRepetitionChecksConstantLengthsAndIndexes() {
+        assertEquals("()", query.execute("fn main() { let n = 2; [0; n] }").toString());
+        assertEquals("()", query.execute("[0; -1]").toString());
+        assertEquals("()", query.execute("[0; 2147483648]").toString());
+        assertEquals("()", query.execute("[0; 18446744073709551616]").toString());
+        assertEquals("()", query.execute("[0; 2][2]").toString());
+    }
+
+    @Test
     public void layoutFunctionsCanIndexBorrowedArrays() {
         evaluate("(variant Result Ok ((record Layout ((starts array 264 272)))))", """
                         const COUNT: usize = 2;
