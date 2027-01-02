@@ -71,13 +71,13 @@ and runs both forward and in reverse:
   `sys_dispatch`:** inverts nice-to-weight lookups, `dev_t` bitfields, and
   unknown syscall numbers through `switch`.
 
-## Real Unmodified Linux Kernel v6.12 Sources (`upstream-linux/`)
+## Real Unmodified Linux Kernel v6.12 Sources (`flake.lock`)
 
-`examples/c-minikanren/upstream-linux/` vendors 16 byte-for-byte unmodified
-upstream Linux kernel v6.12 files from
-`https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git` at tag
-`v6.12`, exercised both forward and in reverse by
-`tests/scheme/test/CMiniKanrenRealLinuxTest.java`:
+Rather than duplicating Linux kernel files in this repository, `flake.nix` and
+`flake.lock` pin upstream `torvalds/linux` (`v6.12`) and expose it as
+`$LINUX_SRC` inside `nix develop` (and `@linux_src` in Bazel via
+`bazel/flake_sources.bzl`). `tests/scheme/test/CMiniKanrenRealLinuxTest.java`
+executes 16 unmodified upstream files both forward and in reverse:
 
 - `include/asm-generic/getorder.h`, `include/asm-generic/bitops/{__ffs,__fls,fls,fls64}.h` (`get_order`, `fls64`, `__fls`, `__ffs`)
 - `include/linux/kdev_t.h` (`MKDEV`, `new_encode_dev`, `new_decode_dev`, `old_decode_dev` — pure symbolic reverse)

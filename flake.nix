@@ -15,9 +15,26 @@
       url = "github:deosjr/concurrentKanren";
       flake = false;
     };
+    linux = {
+      url = "github:torvalds/linux/v6.12";
+      flake = false;
+    };
+    bun = {
+      url = "github:oven-sh/bun/8d5672c5529049f1a9a3453d07e6cd6a1564abc7";
+      flake = false;
+    };
   };
 
-  outputs = { self, nixpkgs, flake-utils, faster-minikanren, concurrent-kanren }:
+  outputs =
+    {
+      self,
+      nixpkgs,
+      flake-utils,
+      faster-minikanren,
+      concurrent-kanren,
+      linux,
+      bun,
+    }:
     let
       # What the packages are built from (nix/scheme.nix), the GraalVM release among them.
       pins = builtins.fromJSON (builtins.readFile ./nix/packages.json);
@@ -56,6 +73,8 @@
           export PATH="${graalvm}/bin:$PATH"
           export FASTER_MINIKANREN_SRC="${faster-minikanren}"
           export CONCURRENT_KANREN_SRC="${concurrent-kanren}"
+          export LINUX_SRC="${linux}"
+          export BUN_SRC="${bun}"
         '';
       in {
         # `nix build .#scheme`, `nix run .#scheme -- file.scm`, `nix profile install .#scheme`

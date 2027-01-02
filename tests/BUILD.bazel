@@ -40,15 +40,15 @@ genrule(
 genrule(
     name = "bun_upstream_fixture",
     srcs = [
-        "//:examples/rust-minikanren/upstream-bun/layout.rs",
-        "//:examples/rust-minikanren/upstream-bun/mod.rs",
+        "@bun_src//:src/aot/emit/layout.rs",
+        "@bun_src//:src/aot/emit/mod.rs",
     ],
     outs = [
         "rust-minikanren/upstream-bun/layout.rs",
         "rust-minikanren/upstream-bun/mod.rs",
     ],
-    cmd = "cp $(location //:examples/rust-minikanren/upstream-bun/layout.rs) $(location rust-minikanren/upstream-bun/layout.rs) && " +
-          "cp $(location //:examples/rust-minikanren/upstream-bun/mod.rs) $(location rust-minikanren/upstream-bun/mod.rs)",
+    cmd = "cp $(location @bun_src//:src/aot/emit/layout.rs) $(location rust-minikanren/upstream-bun/layout.rs) && " +
+          "cp $(location @bun_src//:src/aot/emit/mod.rs) $(location rust-minikanren/upstream-bun/mod.rs)",
 )
 
 _LINUX_UPSTREAM_FILES = [
@@ -72,11 +72,11 @@ _LINUX_UPSTREAM_FILES = [
 
 genrule(
     name = "linux_upstream_fixture",
-    srcs = ["//:examples/c-minikanren/upstream-linux/" + f for f in _LINUX_UPSTREAM_FILES],
+    srcs = ["@linux_src//:" + f for f in _LINUX_UPSTREAM_FILES],
     outs = ["c-minikanren/upstream-linux/" + f for f in _LINUX_UPSTREAM_FILES],
     cmd = " && ".join([
         "mkdir -p $$(dirname $(location c-minikanren/upstream-linux/" + f + ")) && " +
-        "cp $(location //:examples/c-minikanren/upstream-linux/" + f + ") $(location c-minikanren/upstream-linux/" + f + ")"
+        "cp $(location @linux_src//:" + f + ") $(location c-minikanren/upstream-linux/" + f + ")"
         for f in _LINUX_UPSTREAM_FILES
     ]),
 )

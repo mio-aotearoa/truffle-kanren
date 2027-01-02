@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "bun": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1793145041,
+        "narHash": "sha256-wWF+hdXmNIUvegkreXhC5Liydkx5Tt3rnXGfXfyWnjs=",
+        "owner": "oven-sh",
+        "repo": "bun",
+        "rev": "8d5672c5529049f1a9a3453d07e6cd6a1564abc7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oven-sh",
+        "repo": "bun",
+        "rev": "8d5672c5529049f1a9a3453d07e6cd6a1564abc7",
+        "type": "github"
+      }
+    },
     "concurrent-kanren": {
       "flake": false,
       "locked": {
@@ -50,6 +67,23 @@
         "type": "github"
       }
     },
+    "linux": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1731881708,
+        "narHash": "sha256-49t94CaLdkxrmxG9Wie+p1wk6VNhraawR0vOjoFR3bY=",
+        "owner": "torvalds",
+        "repo": "linux",
+        "rev": "adc218676eef25575469234709c2d87185ca223a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "torvalds",
+        "ref": "v6.12",
+        "repo": "linux",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1796087880,
@@ -66,9 +100,11 @@
     },
     "root": {
       "inputs": {
+        "bun": "bun",
         "concurrent-kanren": "concurrent-kanren",
         "faster-minikanren": "faster-minikanren",
         "flake-utils": "flake-utils",
+        "linux": "linux",
         "nixpkgs": "nixpkgs"
       }
     },

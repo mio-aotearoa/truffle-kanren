@@ -276,6 +276,53 @@
   },
   "selectedYankedVersions": {},
   "moduleExtensions": {
+    "//bazel:flake_sources.bzl%flake_sources": {
+      "general": {
+        "bzlTransitiveDigest": "k/vqkr7ffbqiie3yJGeFbduq8ik7wWhrC2c9FD1V2IU=",
+        "usagesDigest": "++v47F2U4USfUWZFa+QsYLh0Fu4itAujOnbNelId+9U=",
+        "recordedInputs": [],
+        "generatedRepoSpecs": {
+          "linux_src": {
+            "repoRuleId": "@@//bazel:flake_sources.bzl%_flake_source_repo",
+            "attributes": {
+              "env_var": "LINUX_SRC",
+              "files": [
+                "include/asm-generic/bitops/__ffs.h",
+                "include/asm-generic/bitops/__fls.h",
+                "include/asm-generic/bitops/fls.h",
+                "include/asm-generic/bitops/fls64.h",
+                "include/asm-generic/getorder.h",
+                "include/linux/align.h",
+                "include/linux/const.h",
+                "include/linux/err.h",
+                "include/linux/kdev_t.h",
+                "include/uapi/linux/const.h",
+                "include/vdso/const.h",
+                "lib/hweight.c",
+                "lib/math/gcd.c",
+                "lib/math/int_pow.c",
+                "lib/math/int_sqrt.c",
+                "lib/math/lcm.c"
+              ],
+              "lock_file": "@@//:flake.lock",
+              "node": "linux"
+            }
+          },
+          "bun_src": {
+            "repoRuleId": "@@//bazel:flake_sources.bzl%_flake_source_repo",
+            "attributes": {
+              "env_var": "BUN_SRC",
+              "files": [
+                "src/aot/emit/layout.rs",
+                "src/aot/emit/mod.rs"
+              ],
+              "lock_file": "@@//:flake.lock",
+              "node": "bun"
+            }
+          }
+        }
+      }
+    },
     "@@rules_android+//bzlmod_extensions:apksig.bzl%apksig_extension": {
       "general": {
         "bzlTransitiveDigest": "0A8O20aQTIZnt20CyMK1wzktVUyJO1Y3jI6cS1WftKQ=",
