@@ -278,7 +278,7 @@
   "moduleExtensions": {
     "//bazel:flake_sources.bzl%flake_sources": {
       "general": {
-        "bzlTransitiveDigest": "SueOYR5Zeqc6V3XvUVOee7Q/L3vXQSKZvpeXFfTW+28=",
+        "bzlTransitiveDigest": "xTZFm3ndif5141rOhBp1t7ZUvcPdewOmw5r5K51/N7A=",
         "usagesDigest": "++v47F2U4USfUWZFa+QsYLh0Fu4itAujOnbNelId+9U=",
         "recordedInputs": [],
         "generatedRepoSpecs": {
@@ -315,10 +315,15 @@
               "env_var": "BUN_SRC",
               "files": [
                 "src/aot/compile.rs",
+                "src/aot/emit/functions.rs",
                 "src/aot/emit/layout.rs",
                 "src/aot/emit/mod.rs",
                 "src/aot/emit/output.rs",
                 "src/aot/emit/positions.rs",
+                "src/aot/ir/body.rs",
+                "src/aot/ir/body_decode.rs",
+                "src/aot/ir/body_walk.rs",
+                "src/aot/ir/ids.rs",
                 "src/aot/ir/name_class.rs",
                 "src/aot/ir/property_keys.rs",
                 "src/aot/ir/sections.rs",
