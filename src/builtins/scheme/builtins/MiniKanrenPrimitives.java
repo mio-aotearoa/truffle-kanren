@@ -31,10 +31,10 @@ import scheme.runtime.value.SVector;
 
 /**
  * The miniKanren engine's core (Java/Truffle): dedicated {@link LogicVar} objects with scoped
- * {@code set-var-val!} in-place binding (Ballantyne &amp; Byrd, faster-minikanren), 16-way
- * bitmap-compressed persistent HAMT substitutions, PE-friendly pair-spine unification with rollback,
- * Bloom-indexed flat single-binding disequalities, suspended-goal watchlists, extensional set
- * unification, and iterative reification with inline set canonicalization.
+ * {@code set-var-val!} in-place binding (Ballantyne &amp; Byrd, faster-minikanren), direct
+ * {@code Object[]} 16-way persistent trie substitutions, PE-friendly pair-spine unification with
+ * rollback, Bloom-indexed flat single-binding disequalities, suspended-goal watchlists, extensional
+ * set unification, and iterative reification with inline set canonicalization.
  */
 final class MiniKanrenPrimitives {
 

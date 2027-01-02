@@ -20,7 +20,7 @@
 ;; Transparent R7RS Record Types (first-class Truffle StaticObjects & miniKanren terms)
 ;; ----------------------------------------------------------------------------
 
-;; Parsed translation unit
+;; Parsed translation unit, function, and global declarations
 (define-record-type <c-program>
   (make-c-program structs unions enums globals functions)
   c-program?
@@ -29,6 +29,21 @@
   (enums c-program-enums)
   (globals c-program-globals)
   (functions c-program-functions))
+
+(define-record-type <c-func>
+  (make-c-func name ret-type params body)
+  c-func?
+  (name c-func-name)
+  (ret-type c-func-ret-type)
+  (params c-func-params)
+  (body c-func-body))
+
+(define-record-type <c-global>
+  (make-c-global name type init)
+  c-global?
+  (name c-global-name)
+  (type c-global-type)
+  (init c-global-init))
 
 ;; C Types (transparent records: O(1) field access and direct miniKanren unification)
 (define-record-type <c-type-void>
@@ -904,6 +919,9 @@
              (eval-const-expr (cadddr expr))))
         ((cast) (eval-const-expr (caddr expr)))
         ((sizeof-type) (c-type-byte-size (cadr expr) structs unions))
+        ((offsetof)
+         (c-field-byte-offset
+          (c-struct-field-info (c-struct-tag (cadr expr)) (caddr expr) structs unions)))
         (else (error "c-parse: unsupported constant expression" expr))))
 
     (define (parse-struct-or-union! kind)
@@ -1322,12 +1340,12 @@
                           #t
                           (let ((body (parse-block!)))
                             (set! functions
-                                  (cons (list name ty params body)
-                                        (c-filter (lambda (f) (not (eq? (car f) name))) functions)))))))
+                                  (cons (make-c-func name ty params body)
+                                        (c-filter (lambda (f) (not (eq? (c-func-name f) name))) functions)))))))
                    (else
                     (let gloop ((gname name) (gty ty))
                       (let ((init (if (match-op! '=) (parse-initializer!) #f)))
-                        (set! globals (append globals (list (list gname gty init))))
+                        (set! globals (append globals (list (make-c-global gname gty init))))
                         (if (match-op! '|,|)
                             (let ((nd (parse-declarator! base #f)))
                               (gloop (car nd) (cdr nd)))
@@ -1720,69 +1738,67 @@
 
 (define (c-reconstruct-bit-slices prov-alist)
   (lambda (s)
-    (let ((by-base '()))
-      (define (add-slice! base shift mask val)
-        (if (or (< val 0) (not (= (bitwise-and val (bitwise-not mask)) 0)))
-            'conflict
-            (let* ((sm (arithmetic-shift mask shift))
-                   (sv (arithmetic-shift val shift))
-                   (hit (assq base by-base)))
-              (if (not hit)
-                  (begin (set! by-base (cons (cons base (cons sm sv)) by-base)) 'ok)
-                  (let* ((km (cadr hit))
-                         (kv (cddr hit))
-                         (ov (bitwise-and km sm)))
-                    (if (= (bitwise-and ov kv) (bitwise-and ov sv))
-                        (begin
-                          (set-cdr! hit (cons (bitwise-ior km sm) (bitwise-ior kv sv)))
-                          'ok)
-                        'conflict))))))
-      (let loop ((ps prov-alist))
-        (cond
-          ((null? ps)
-           (let uloop ((bs by-base) (st s))
-             (cond
-               ((null? bs) (c-succeed st))
-               (else
-                (let* ((entry (car bs))
-                       (bvar (car entry))
-                       (mask (cadr entry))
-                       (val (cddr entry))
-                       (cur (walk bvar st)))
-                  (cond
-                    ((var? cur)
-                     (let ((next ((== cur val) st)))
-                       (if next
-                           (if (pair? next)
-                               (uloop (cdr bs) (car next))
-                               (uloop (cdr bs) next))
-                           #f)))
-                    ((integer? cur)
-                     (if (= (bitwise-and cur mask) val)
-                         (uloop (cdr bs) st)
-                         #f))
-                    (else (uloop (cdr bs) st))))))))
-          (else
-           (let* ((p (car ps))
-                  (rvar (car p))
-                  (expr (cdr p))
-                  (rv (walk rvar s)))
-             (if (integer? rv)
-                 (let ((status
-                        (cond
-                          ((c-prov-and-slice? expr)
-                           (add-slice! (c-prov-and-slice-base expr)
-                                       (c-prov-and-slice-shift expr)
-                                       (c-prov-and-slice-mask expr)
-                                       rv))
-                          ((c-prov-shl-slice? expr)
-                           (let ((shift (c-prov-shl-slice-shift expr)))
-                             (if (= (bitwise-and rv (- (arithmetic-shift 1 shift) 1)) 0)
-                                 'ok
-                                 'conflict)))
-                          (else 'ok))))
-                   (if (eq? status 'conflict) #f (loop (cdr ps))))
-                 (loop (cdr ps))))))))))
+    (define (add-slice by-base base shift mask val)
+      (if (or (< val 0) (not (= (bitwise-and val (bitwise-not mask)) 0)))
+          #f
+          (let* ((sm (arithmetic-shift mask shift))
+                 (sv (arithmetic-shift val shift))
+                 (hit (assq base by-base)))
+            (if (not hit)
+                (cons (cons base (cons sm sv)) by-base)
+                (let* ((km (cadr hit))
+                       (kv (cddr hit))
+                       (ov (bitwise-and km sm)))
+                  (if (= (bitwise-and ov kv) (bitwise-and ov sv))
+                      (cons (cons base (cons (bitwise-ior km sm) (bitwise-ior kv sv)))
+                            (c-filter (lambda (e) (not (eq? (car e) base))) by-base))
+                      #f))))))
+    (let loop ((ps prov-alist) (by-base '()))
+      (cond
+        ((null? ps)
+         (let uloop ((bs by-base) (st s))
+           (cond
+             ((null? bs) (c-succeed st))
+             (else
+              (let* ((entry (car bs))
+                     (bvar (car entry))
+                     (mask (cadr entry))
+                     (val (cddr entry))
+                     (cur (walk bvar st)))
+                (cond
+                  ((var? cur)
+                   (let ((next ((== cur val) st)))
+                     (if next
+                         (if (pair? next)
+                             (uloop (cdr bs) (car next))
+                             (uloop (cdr bs) next))
+                         #f)))
+                  ((integer? cur)
+                   (if (= (bitwise-and cur mask) val)
+                       (uloop (cdr bs) st)
+                       #f))
+                  (else (uloop (cdr bs) st))))))))
+        (else
+         (let* ((p (car ps))
+                (rvar (car p))
+                (expr (cdr p))
+                (rv (walk rvar s)))
+           (if (integer? rv)
+               (cond
+                 ((c-prov-and-slice? expr)
+                  (let ((next-base (add-slice by-base
+                                              (c-prov-and-slice-base expr)
+                                              (c-prov-and-slice-shift expr)
+                                              (c-prov-and-slice-mask expr)
+                                              rv)))
+                    (if next-base (loop (cdr ps) next-base) #f)))
+                 ((c-prov-shl-slice? expr)
+                  (let ((shift (c-prov-shl-slice-shift expr)))
+                    (if (= (bitwise-and rv (- (arithmetic-shift 1 shift) 1)) 0)
+                        (loop (cdr ps) by-base)
+                        #f)))
+                 (else (loop (cdr ps) by-base)))
+               (loop (cdr ps) by-base))))))))
 
 (define (c-known-mask st val)
   (cond
@@ -1816,7 +1832,12 @@
          (globals (c-program-globals program))
          (functions (c-program-functions program)))
 
-    (define (lookup-fn name) (assq name functions))
+    (define (lookup-fn name)
+      (let loop ((fs functions))
+        (cond
+          ((null? fs) #f)
+          ((eq? (c-func-name (car fs)) name) (car fs))
+          (else (loop (cdr fs))))))
 
     ;; Cast value into integer type while preserving bit-slice provenance!
     (define (cast-and-keep-prov val ty st k)
@@ -2458,9 +2479,9 @@
       (let ((fdef (lookup-fn fn-name)))
         (unless fdef
           (error "c-eval: unknown function" fn-name))
-        (let* ((ret-ty (list-ref fdef 1))
-               (params (list-ref fdef 2))
-               (body (list-ref fdef 3))
+        (let* ((ret-ty (c-func-ret-type fdef))
+               (params (c-func-params fdef))
+               (body (c-func-body fdef))
                (body-stmts (cadr body))
                (labels (collect-labels body-stmts))
                (global-env (let ((m (assq '__global_mark caller-env)))
@@ -2509,9 +2530,9 @@
         (if (null? gs)
             (k (cons (cons '__global_mark genv) genv) st)
             (let* ((g (car gs))
-                   (gname (car g))
-                   (gty (cadr g))
-                   (ginit (caddr g))
+                   (gname (c-global-name g))
+                   (gty (c-global-type g))
+                   (ginit (c-global-init g))
                    (final-ty (if (and (c-type-array? gty) (not (c-type-array-len gty))
                                       ginit (pair? ginit) (eq? (car ginit) 'init-list))
                                  (make-c-type-array (c-type-array-elem gty) (length (cadr ginit)))
