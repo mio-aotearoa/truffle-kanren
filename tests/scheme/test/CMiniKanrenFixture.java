@@ -28,6 +28,11 @@ public abstract class CMiniKanrenFixture {
     static Value callRange1;
     static Value callSymbolic2;
     static Value checkTransparentRecords;
+    static Value addInclude;
+    static Value evalWithIncludes;
+    static Value inferWithIncludes;
+    static Value inferRangeWithIncludes;
+    static Value inferPairRangeWithIncludes;
 
     @BeforeClass
     public static void loadCInterpreter() throws IOException {
@@ -49,6 +54,7 @@ public abstract class CMiniKanrenFixture {
         context = Context.newBuilder("scheme").out(OutputStream.nullOutputStream()).build();
         Value helpers = context.eval(Source.newBuilder("scheme", lib + """
 
+                        (define fixture-includes '())
                         (vector
                           (lambda (source)
                             (run 1 (result) (c-eval (c-parse source) '() result)))
@@ -86,7 +92,26 @@ public abstract class CMiniKanrenFixture {
                           (lambda ()
                             (list
                               (run 1 (a) (== (make-c-ptr a c-ty-u64) (make-c-ptr 42 c-ty-u64)))
-                              (run 1 (v) (== (make-c-return v) (make-c-return 99))))))
+                              (run 1 (v) (== (make-c-return v) (make-c-return 99)))))
+                          (lambda (path content)
+                            (set! fixture-includes (cons (cons path content) fixture-includes)))
+                          (lambda (source)
+                            (run 1 (result)
+                              (c-eval (c-parse source fixture-includes) '() result)))
+                          (lambda (source expected)
+                            (run 1 (x)
+                              (c-eval (c-parse source fixture-includes) (list (cons #t x)) expected)))
+                          (lambda (source lo hi expected)
+                            (let ((prog (c-parse source fixture-includes)))
+                              (run* (x)
+                                (c-in-range x lo hi)
+                                (c-eval prog (list (cons #t x)) expected))))
+                          (lambda (source lo1 hi1 lo2 hi2 fn-name expected)
+                            (let ((prog (c-parse source fixture-includes)))
+                              (run* (a b)
+                                (c-in-range a lo1 hi1)
+                                (c-in-range b lo2 hi2)
+                                (c-call-eval prog (string->symbol fn-name) (list a b) expected)))))
                         """, "c.scm").buildLiteral());
         evalMain = helpers.getArrayElement(0);
         inferInput = helpers.getArrayElement(1);
@@ -96,6 +121,11 @@ public abstract class CMiniKanrenFixture {
         callRange1 = helpers.getArrayElement(5);
         callSymbolic2 = helpers.getArrayElement(6);
         checkTransparentRecords = helpers.getArrayElement(7);
+        addInclude = helpers.getArrayElement(8);
+        evalWithIncludes = helpers.getArrayElement(9);
+        inferWithIncludes = helpers.getArrayElement(10);
+        inferRangeWithIncludes = helpers.getArrayElement(11);
+        inferPairRangeWithIncludes = helpers.getArrayElement(12);
     }
 
     @AfterClass

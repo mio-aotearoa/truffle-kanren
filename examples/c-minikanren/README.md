@@ -24,16 +24,21 @@ signals, and bit-slice provenance:
 ## Supported C / Linux Kernel Subset
 
 - **Preprocessor:** line continuations, `/* ... */` and `//` comments, object
-  and function-like `#define` macros, `#undef`, `#ifdef`/`#ifndef`/`#if`/`#else`/
-  `#elif`/`#endif`, `#include`/`#pragma` skipping, and default kernel macros
-  (`NULL`, `true`, `false`, `likely`, `unlikely`, `READ_ONCE`, `WRITE_ONCE`).
+  and function-like `#define` macros (including `##` token pasting), `#undef`,
+  `#ifdef`/`#ifndef`/`#if`/`#else`/`#elif`/`#endif` (with `defined(...)` and
+  constant expression evaluation), real `#include <...>` / `#include "..."`
+  directory & in-memory include resolution, and default x86-64 kernel macros
+  (`BITS_PER_LONG`, `PAGE_SHIFT`, `ULONG_MAX`, `NULL`, `true`, `false`,
+  `likely`, `unlikely`, `READ_ONCE`, `WRITE_ONCE`, `EXPORT_SYMBOL*`, `swap`).
 - **Types & Declarations:** standard and Linux kernel integer types (`u8`..`u64`,
   `s8`..`s64`, `__u8`..`__u64`, `size_t`, `ssize_t`, `uid_t`, `gid_t`, `pid_t`,
   `umode_t`, `dev_t`, `gfp_t`, `bool`, ...), pointers, arrays, `struct`,
-  `union`, `enum`, `typedef`, designated initializers (`.field = ...`,
-  `[idx] = ...`), compound literals, `sizeof`, `offsetof`, `container_of`,
-  casts, and Linux qualifiers/attributes (`static`, `inline`, `__always_inline`,
-  `__user`, `__attribute__((...))`, ...).
+  `union`, `enum`, `typedef`, GNU `typeof`/`__typeof__`, GNU statement
+  expressions `({ ... })`, GNU Elvis `a ? : b`, designated initializers
+  (`.field = ...`, `[idx] = ...`), compound literals, `sizeof`, `offsetof`,
+  `container_of`, casts (including pointer↔integer casts for `ERR_PTR`/`PTR_ERR`),
+  and Linux qualifiers/attributes (`static`, `inline`, `__always_inline`,
+  `__user`, `__percpu`, `__attribute_const__`, `__attribute__((...))`, ...).
 - **Control Flow:** C99 mixed declarations/statements, `if`/`else`, `while`,
   `do`/`while`, `for`, `switch`/`case`/`default` (with fall-through and
   relational `=/=` default exclusion), `break`, `continue`, `return`, and
@@ -65,6 +70,23 @@ and runs both forward and in reverse:
 - **CFS scheduler (`sched_nice_to_weight`), `MKDEV`, `container_of`, and
   `sys_dispatch`:** inverts nice-to-weight lookups, `dev_t` bitfields, and
   unknown syscall numbers through `switch`.
+
+## Real Unmodified Linux Kernel v6.12 Sources (`upstream-linux/`)
+
+`examples/c-minikanren/upstream-linux/` vendors 16 byte-for-byte unmodified
+upstream Linux kernel v6.12 files from
+`https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git` at tag
+`v6.12`, exercised both forward and in reverse by
+`tests/scheme/test/CMiniKanrenRealLinuxTest.java`:
+
+- `include/asm-generic/getorder.h`, `include/asm-generic/bitops/{__ffs,__fls,fls,fls64}.h` (`get_order`, `fls64`, `__fls`, `__ffs`)
+- `include/linux/kdev_t.h` (`MKDEV`, `new_encode_dev`, `new_decode_dev`, `old_decode_dev` — pure symbolic reverse)
+- `include/linux/err.h` (`ERR_PTR`, `PTR_ERR`, `IS_ERR` — pure symbolic reverse)
+- `include/linux/align.h`, `include/linux/const.h`, `include/vdso/const.h`, `include/uapi/linux/const.h` (`ALIGN`, `IS_ALIGNED`)
+- `lib/math/gcd.c`, `lib/math/lcm.c` (`gcd`, `lcm`, `lcm_not_zero`)
+- `lib/math/int_sqrt.c` (`int_sqrt`)
+- `lib/math/int_pow.c` (`int_pow`)
+- `lib/hweight.c` (`__sw_hweight8`..`__sw_hweight64`)
 
 ## Run from CLI
 

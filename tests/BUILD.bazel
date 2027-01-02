@@ -37,6 +37,50 @@ genrule(
     cmd = "cp $< $@",
 )
 
+genrule(
+    name = "bun_upstream_fixture",
+    srcs = [
+        "//:examples/rust-minikanren/upstream-bun/layout.rs",
+        "//:examples/rust-minikanren/upstream-bun/mod.rs",
+    ],
+    outs = [
+        "rust-minikanren/upstream-bun/layout.rs",
+        "rust-minikanren/upstream-bun/mod.rs",
+    ],
+    cmd = "cp $(location //:examples/rust-minikanren/upstream-bun/layout.rs) $(location rust-minikanren/upstream-bun/layout.rs) && " +
+          "cp $(location //:examples/rust-minikanren/upstream-bun/mod.rs) $(location rust-minikanren/upstream-bun/mod.rs)",
+)
+
+_LINUX_UPSTREAM_FILES = [
+    "include/asm-generic/bitops/__ffs.h",
+    "include/asm-generic/bitops/__fls.h",
+    "include/asm-generic/bitops/fls.h",
+    "include/asm-generic/bitops/fls64.h",
+    "include/asm-generic/getorder.h",
+    "include/linux/align.h",
+    "include/linux/const.h",
+    "include/linux/err.h",
+    "include/linux/kdev_t.h",
+    "include/uapi/linux/const.h",
+    "include/vdso/const.h",
+    "lib/hweight.c",
+    "lib/math/gcd.c",
+    "lib/math/int_pow.c",
+    "lib/math/int_sqrt.c",
+    "lib/math/lcm.c",
+]
+
+genrule(
+    name = "linux_upstream_fixture",
+    srcs = ["//:examples/c-minikanren/upstream-linux/" + f for f in _LINUX_UPSTREAM_FILES],
+    outs = ["c-minikanren/upstream-linux/" + f for f in _LINUX_UPSTREAM_FILES],
+    cmd = " && ".join([
+        "mkdir -p $$(dirname $(location c-minikanren/upstream-linux/" + f + ")) && " +
+        "cp $(location //:examples/c-minikanren/upstream-linux/" + f + ") $(location c-minikanren/upstream-linux/" + f + ")"
+        for f in _LINUX_UPSTREAM_FILES
+    ]),
+)
+
 # All of it, compiled together for the lint tests (format, Checkstyle, ECJ) only.
 scheme_java_library(
     name = "scheme_test_lib",
@@ -146,6 +190,11 @@ unit_tests(
             ":c_minikanren_fixture",
             ":linux_mini_kernel_fixture",
         ],
+        "CMiniKanrenRealLinuxTest": [
+            ":c_minikanren_fixture",
+            ":linux_mini_kernel_fixture",
+            ":linux_upstream_fixture",
+        ],
         "CMiniKanrenTest": [
             ":c_minikanren_fixture",
             ":linux_mini_kernel_fixture",
@@ -156,6 +205,10 @@ unit_tests(
         "RustMiniKanrenAotTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenLayoutTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenPatternTest": [":rust_minikanren_fixture"],
+        "RustMiniKanrenRealBunTest": [
+            ":rust_minikanren_fixture",
+            ":bun_upstream_fixture",
+        ],
         "RustMiniKanrenStateTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenStringTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenTest": [":rust_minikanren_fixture"],
@@ -165,11 +218,13 @@ unit_tests(
     },
     extra_srcs = {
         "CMiniKanrenLinuxKernelTest": ["scheme/test/CMiniKanrenFixture.java"],
+        "CMiniKanrenRealLinuxTest": ["scheme/test/CMiniKanrenFixture.java"],
         "CMiniKanrenTest": ["scheme/test/CMiniKanrenFixture.java"],
         "RustMiniKanrenAotArrayTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenAotTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenLayoutTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenPatternTest": ["scheme/test/RustMiniKanrenFixture.java"],
+        "RustMiniKanrenRealBunTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenStateTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenStringTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenTest": ["scheme/test/RustMiniKanrenFixture.java"],

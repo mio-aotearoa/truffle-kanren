@@ -52,9 +52,7 @@ public class RustMiniKanrenStateTest extends RustMiniKanrenFixture {
         PolyglotException cycle = assertThrows(PolyglotException.class,
                         () -> query.execute("const A: i32 = B; const B: i32 = A; fn main() { A }"));
         assertTrue(cycle.getMessage(), cycle.getMessage().contains("rust: cyclic constant initializer"));
-        PolyglotException error = assertThrows(PolyglotException.class,
-                        () -> query.execute("struct S; impl S { fn value() -> i32 { 42 } } fn main() { 1 }"));
-        assertTrue(error.getMessage(), error.getMessage().contains("rust: expected by-value self receiver"));
+        evaluate("42", "struct S; impl S { fn value() -> i32 { 42 } } fn main() { S::value() }");
     }
 
     @Test
