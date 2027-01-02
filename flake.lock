@@ -1,5 +1,37 @@
 {
   "nodes": {
+    "concurrent-kanren": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1743153308,
+        "narHash": "sha256-q4ojy4vn1q1ZMip0aEKQMMaFbNnIh+gsWCy7H+egS9o=",
+        "owner": "deosjr",
+        "repo": "concurrentKanren",
+        "rev": "4637b27e4a0edd41d3388f12da1d222ac373711b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "deosjr",
+        "repo": "concurrentKanren",
+        "type": "github"
+      }
+    },
+    "faster-minikanren": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1783810923,
+        "narHash": "sha256-aIlconvApKJZj4/f8WqUf/HFHIqloKnGV/kkvnxc7To=",
+        "owner": "michaelballantyne",
+        "repo": "faster-minikanren",
+        "rev": "a25c70209800ab781983ace5c6840784bb32b4da",
+        "type": "github"
+      },
+      "original": {
+        "owner": "michaelballantyne",
+        "repo": "faster-minikanren",
+        "type": "github"
+      }
+    },
     "flake-utils": {
       "inputs": {
         "systems": "systems"
@@ -34,6 +66,8 @@
     },
     "root": {
       "inputs": {
+        "concurrent-kanren": "concurrent-kanren",
+        "faster-minikanren": "faster-minikanren",
         "flake-utils": "flake-utils",
         "nixpkgs": "nixpkgs"
       }

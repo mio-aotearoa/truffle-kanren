@@ -7,9 +7,17 @@
     # nixpkgs' own builder (design.md D11, "Nix").
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.1";
     flake-utils.url = "github:numtide/flake-utils";
+    faster-minikanren = {
+      url = "github:michaelballantyne/faster-minikanren";
+      flake = false;
+    };
+    concurrent-kanren = {
+      url = "github:deosjr/concurrentKanren";
+      flake = false;
+    };
   };
 
-  outputs = { self, nixpkgs, flake-utils }:
+  outputs = { self, nixpkgs, flake-utils, faster-minikanren, concurrent-kanren }:
     let
       # What the packages are built from (nix/scheme.nix), the GraalVM release among them.
       pins = builtins.fromJSON (builtins.readFile ./nix/packages.json);
@@ -46,6 +54,8 @@
         shellHook = ''
           export JAVA_HOME="${graalvm}"
           export PATH="${graalvm}/bin:$PATH"
+          export FASTER_MINIKANREN_SRC="${faster-minikanren}"
+          export CONCURRENT_KANREN_SRC="${concurrent-kanren}"
         '';
       in {
         # `nix build .#scheme`, `nix run .#scheme -- file.scm`, `nix profile install .#scheme`
@@ -80,6 +90,7 @@
           packages = packages ++ [
             pkgs.chez                              # scheme
             pkgs.chez-srfi                         # (srfi :9), which ecraven's Chez R7RS libraries import
+            pkgs.go                                # concurrentKanren benchmark baseline
             pkgs.gauche                            # gosh
             pkgs.chicken                           # csc (compiles to C: needs the shell's C compiler)
             pkgs.chickenPackages.chickenEggs.r7rs  # csc -R r7rs -X r7rs
