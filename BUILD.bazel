@@ -1,4 +1,4 @@
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@graalvm//:version.bzl", GRAALVM_VERSION = "VERSION")
 load("@rules_cc//cc:defs.bzl", "cc_binary")
 load("//bazel:java_module.bzl", "java_module_jar", "module_dir", "native_library", "native_setting", "polyglot_isolate", "prelude_image", "scheme_runtime")
@@ -136,6 +136,39 @@ py_binary(
     data = [":scheme_runtime"],
     main = "//tests/harness:scheme.py",
     deps = ["//tests/harness"],
+)
+
+py_library(
+    name = "bun_aot_native_lib",
+    srcs = [
+        "examples/rust-minikanren/bun_aot_image.py",
+        "examples/rust-minikanren/bun_aot_lift.py",
+        "examples/rust-minikanren/bun_aot_native.py",
+    ],
+    imports = ["examples/rust-minikanren"],
+)
+
+py_binary(
+    name = "decompile_bun_native",
+    srcs = ["examples/rust-minikanren/decompile-bun-native.py"],
+    main = "examples/rust-minikanren/decompile-bun-native.py",
+    deps = [":bun_aot_native_lib"],
+)
+
+py_test(
+    name = "bun_aot_image_test",
+    size = "small",
+    srcs = ["examples/rust-minikanren/test_bun_aot_image.py"],
+    main = "examples/rust-minikanren/test_bun_aot_image.py",
+    deps = [":bun_aot_native_lib"],
+)
+
+py_test(
+    name = "bun_aot_lift_test",
+    size = "small",
+    srcs = ["examples/rust-minikanren/test_bun_aot_lift.py"],
+    main = "examples/rust-minikanren/test_bun_aot_lift.py",
+    deps = [":bun_aot_native_lib"],
 )
 
 # `bazel-bin/scheme_jars/`: the language, the launcher and Truffle's jars, for `java -p` (docs/embedding.md).

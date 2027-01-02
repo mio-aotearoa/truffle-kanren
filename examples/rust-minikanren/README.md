@@ -140,6 +140,38 @@ bazel-bin/tests/bun-aot-oracle/bun_aot_oracle compile-file examples/rust-minikan
 bazel-bin/scheme examples/rust-minikanren/decompile-bun-aot.scm /tmp/program.bunaot > /tmp/decompiled.js
 ```
 
+To analyze a Linux x86-64 executable containing a single Bun native AOT v6 image,
+enter the development shell and use a Python with Capstone 5. The shell below
+loads Capstone from the repository's pinned nixpkgs.
+
+```sh
+nix develop
+nix shell --impure --expr 'let pkgs = (builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.${builtins.currentSystem}; in pkgs.python3.withPackages (ps: [ ps.capstone ])'
+python3 examples/rust-minikanren/decompile-bun-native.py /path/to/executable \
+  --jobs 4 --cfg functions.jsonl.gz --javascript functions.mjs
+python3 -m unittest discover -s examples/rust-minikanren -p 'test_bun_aot_*.py'
+```
+
+`bazel test //:bun_aot_image_test //:bun_aot_lift_test` runs the image and
+instruction-lifting tests without Capstone.
+
+The native command scans the function table and prints a coverage summary.
+Use `--function INDEX` to inspect specific entries, repeating the option as
+needed. Each JSON Lines record includes the function index, code offset,
+link-time addresses, decoded blocks, transfers, and any decoding issues.
+Indirect transfers have an unknown target. Direct calls are treated as
+potentially returning, including calls to runtime helpers. Output paths must
+be new files. The input executable is read as data.
+
+The JavaScript module models the primary native result for functions whose
+reachable paths the lifter could translate. It handles register operations,
+tagged primitive comparisons, Int32 operations and direct branches in a subset
+of Bun's native calling convention. Parameters correspond to native argument
+registers and expect the entry's specialized input types. Export names use
+function table indexes.
+The control-flow output also covers functions with calls, memory accesses,
+and other operations that have no JavaScript recovery yet.
+
 The Scheme entry point for source held in a string is `(rust-run-source source)`.
 
 The evaluator is relational in both directions. `(rust-synthesize-value 42)`
