@@ -19,20 +19,21 @@ impl RecordTable for ExtraCountsTable {
     fn write(&self, _sections: &mut SectionWriter<'_>) {}
 }
 
-pub(super) fn create_table_tasks<'p>(program: &'p Program) -> Vec<Task<'p, 'static>> {
-    let mut tasks = vec![Task {
-        source: Source::Strings(&program.strings),
+pub(super) fn create_task<'p, 'o>(source: Source<'p>) -> Task<'p, 'o> {
+    Task {
+        source,
         counts: [0; ProgramList::COUNT],
         first_indices: [0; ProgramList::COUNT],
         outputs: Vec::new(),
-    }];
+    }
+}
+
+pub(super) fn create_table_tasks<'p, 'o>(program: &'p Program) -> Vec<Task<'p, 'o>> {
+    let mut tasks = vec![create_task(Source::Strings(&program.strings))];
     if program.strings.extra_counts.iter().any(|&c| c > 0) {
-        tasks.push(Task {
-            source: Source::Table(Box::new(ExtraCountsTable(program.strings.extra_counts))),
-            counts: [0; ProgramList::COUNT],
-            first_indices: [0; ProgramList::COUNT],
-            outputs: Vec::new(),
-        });
+        tasks.push(create_task(Source::Table(Box::new(ExtraCountsTable(
+            program.strings.extra_counts,
+        )))));
     }
     tasks
 }

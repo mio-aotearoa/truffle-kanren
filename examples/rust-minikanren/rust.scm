@@ -1481,12 +1481,12 @@
 
 (define (rust-has-early-return? expr)
   (and (pair? expr)
-       (or (memq (car expr) '(return try-op))
-           (and (not (memq (car expr) '(fn program)))
-                (let loop ((xs (cdr expr)))
-                  (and (pair? xs)
-                       (or (rust-has-early-return? (car xs))
-                           (loop (cdr xs)))))))))
+       (cond
+         ((memq (car expr) '(return try-op)) #t)
+         ((memq (car expr) '(fn program)) #f)
+         (else
+          (or (rust-has-early-return? (car expr))
+              (rust-has-early-return? (cdr expr)))))))
 
 (define (rust-unwrap-return-goal raw-val result)
   (lambda (s)

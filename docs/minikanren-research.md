@@ -1,6 +1,6 @@
-# Recent miniKanren Literature (2023–2026) and Takeaways for `truffle-kanren`
+# miniKanren Literature Survey (2010–2026) and Takeaways for `truffle-kanren`
 
-This note surveys papers and talks from the 2023–2026 **miniKanren and Relational Programming Workshops** (co-located with ICFP / SPLASH) and closely related publications, and maps their concrete techniques onto `truffle-kanren`'s Truffle/GraalVM engine ([MiniKanrenPrimitives.java](../src/builtins/scheme/builtins/MiniKanrenPrimitives.java)), Scheme library ([minikanren.sld](../src/prelude/scheme/prelude/minikanren.sld)), and relational interpreters ([rust.scm](../examples/rust-minikanren/rust.scm), [js.scm](../examples/js-minikanren/js.scm)).
+This note surveys foundational and workshop papers from **2010–2026**—spanning [minikanren.org](https://minikanren.org/), the Scheme Workshops (2010–2018), and all eight **miniKanren and Relational Programming Workshops** co-located with ICFP / SPLASH (2019–2026, including [miniKanren 2025](https://conf.researchr.org/home/icfp-splash-2025/minikanren-2025#event-overview))—and maps their concrete techniques onto `truffle-kanren`'s Truffle/GraalVM engine ([MiniKanrenPrimitives.java](../src/builtins/scheme/builtins/MiniKanrenPrimitives.java)), Scheme library ([minikanren.sld](../src/prelude/scheme/prelude/minikanren.sld)), multi-core runner ([ParallelKanren.java](../src/launcher/scheme/launcher/ParallelKanren.java)), and relational compilers/interpreters ([rust.scm](../examples/rust-minikanren/rust.scm), [c.scm](../examples/c-minikanren/c.scm), [js.scm](../examples/js-minikanren/js.scm)).
 
 ---
 
@@ -24,7 +24,63 @@ Understanding our current bottlenecks makes it easy to spot which papers help im
 
 ---
 
-## 2. Literature Survey (2023–2026)
+## 2. Literature Survey (2010–2026)
+
+### 2010–2018 — Core Foundations, Constraints, Guided Search, and Relational Synthesis (`minikanren.org`)
+
+Archive: [minikanren.org](https://minikanren.org/)
+
+1. **William E. Byrd — *Relational Programming in miniKanren: Techniques, Applications, and Implementations*** (Ph.D. Dissertation, Indiana University, 2009 / 2010)
+   - **Idea:** Formalizes pure relational programming, complete interleaving search, nominal logic programming ($\alpha$Kanren), and relational interpreters/type inferencers.
+   - **Why it helps us:** Establishes the core invariants (complete search, clean separation of unification from search) that `MiniKanrenPrimitives.java` and `minikanren.sld` preserve.
+
+2. **Claire E. Alvis, Jeremiah J. Willcock, Kyle M. Carter, William E. Byrd, Daniel P. Friedman — *cKanren: miniKanren with Constraints*** (Scheme Workshop 2011)
+   - **Idea:** Extends miniKanren with a Constraint Logic Programming (CLP) framework supporting finite-domain constraints (`CLP(FD)`), disequality, and constraint propagation.
+   - **Why it helps us:** Inspires combining symbolic unification with bounded domain/arithmetic constraints for inverting `u32`/`u64` layout math and Linux kernel bitops (`c.scm`, `rust.scm`).
+
+3. **William E. Byrd, Eric Holk, Daniel P. Friedman — *miniKanren, Live and Untagged: Quine Generation via Relational Interpreters*** (Scheme Workshop 2012)
+   - **Idea:** Demonstrates tagless relational interpreters using `symbolo`, `numbero`, `absento`, and `=/=` to synthesize quines and self-interpreters by running an evaluator backward.
+   - **Why it helps us:** Directly models how `rust.scm` and `c.scm` evaluate real ASTs relationally with `=/=` commitment on `match` arms and symbolic inversion of expressions.
+
+4. **Jason Hemann & Daniel P. Friedman — *$\mu$Kanren: A Minimal Functional Core for Relational Programming*** (Scheme Workshop 2013) & ***A Small Embedding of Logic Programming with a Simple Complete Search*** (DLS 2016)
+   - **Idea:** Distills miniKanren to a tiny functional core (`var`, `==`, `call/fresh`, `disj`, `conj`, immature stream thunks) decoupled from surface macros.
+   - **Why it helps us:** Matches our split between Java Truffle primitives (`%mk-*` in `MiniKanrenPrimitives.java`) and Scheme macro sugar (`minikanren.sld`).
+
+5. **Cameron Swords & Daniel P. Friedman — *rKanren: Guided Search in miniKanren*** (Scheme Workshop 2013)
+   - **Idea:** Introduces priority/guided search strategies over miniKanren streams so search explores high-value branches first without sacrificing completeness.
+   - **Why it helps us:** Motivates ordering cheap/deterministic compiler constraints before branching AST choices when decompiling bytecode.
+
+6. **William E. Byrd, Michael Ballantyne, Gregory Rosenblatt, Matthew Might — *Barliman* (2016) & *A Unified Approach to Solving Seven Programming Problems*** (ICFP 2017 Functional Pearl) & **`faster-minikanren`**
+   - **Idea:** Shows how a single relational interpreter solves synthesis, completion, inversion, and quines—and introduces `faster-minikanren`'s key engineering wins (scoped mutations/substitutions, fail-fast constraint checks, and search-order tuning).
+   - **Why it helps us:** We pin `michaelballantyne/faster-minikanren` in `flake.lock` as our benchmark baseline (`docs/minikanren-benchmarks.md`), adopt scoped fast unification (`%mk-scope`), and apply fail-fast unification (`assert_eq!` = `==`) when running the Bun AOT compiler backward.
+
+7. **Jason Hemann & Daniel P. Friedman — *A Framework for Extending microKanren with Constraints*** (2015 / 2017)
+   - **Idea:** Lightweight, compositional constraint-store architecture layered cleanly over microKanren.
+   - **Why it helps us:** Directly informs our variable-indexed disequality + suspended-goal store (`%mk-suspend` / `%mk-pop-woken`).
+
+---
+
+### 2019–2022 — 1st–4th miniKanren Workshops (ICFP 2019–2022)
+
+Proceedings: [2019 (Harvard)](http://nrs.harvard.edu/urn-3:HUL.InstRepos:41307116) · [2020 (UofT)](http://hdl.handle.net/2047/D20413639) · [2021 (UofT)](https://hdl.handle.net/1807/110263) · [2022 (ICFP)](https://icfp22.sigplan.org/home/minikanren-2022)
+
+1. **Gregory Rosenblatt, Lisa Zhang, William E. Byrd, Matthew Might — *First-Order miniKanren Representation: Great for Tooling and Search*** (miniKanren '19)
+   - **Idea:** Represents goals and streams as first-order records rather than opaque closures, unlocking custom schedulers, debuggers, and neural/heuristic search guidance.
+   - **Why it helps us:** Reinforces using transparent R7RS `define-record-type` values (which `MiniKanrenPrimitives.java` unifies natively) and structured ASTs in `rust.scm` and `c.scm`.
+
+2. **Petr Lozov, Ekaterina Verbitskaia, Dmitry Boulytchev — *Relational Interpreters for Search Problems*** (miniKanren '19) & **Ekaterina Verbitskaia, Daniil Berezun, Dmitry Boulytchev — *An Empirical Study of Partial Deduction for miniKanren*** (2020–2021) & ***Binding-Time Analysis for miniKanren*** (2020)
+   - **Idea:** Uses Conjunctive Partial Deduction (CPD), supercompilation, and binding-time analysis (BTA) to specialize relational interpreters into fast residual code tailored to a given input/output direction.
+   - **Why it helps us:** Directly explains why separating known-tag AST evaluation (`rust-eval-known-1/2/3`) from unknown-AST synthesis (`rust-eval-unknown-1/2/3`) in `rust.scm` both eliminates Graal code-size bailouts and cuts JIT runtime by ~3×.
+
+3. **Dmitry Rozplokhas, Andrey Vyatkin, Dmitry Boulytchev — *Certified Semantics for Relational Programming*** (APLAS 2020 / miniKanren '19) & **Dmitry Rozplokhas & Dmitry Boulytchev — *Scheduling Complexity of Interleaving Search*** (2022)
+   - **Idea:** Mechanizes miniKanren's interleaving search and disequality semantics (our `=/=` implementation follows their 2020 normalization) and analyzes how conjunction/disjunction scheduling affects asymptotic search cost.
+   - **Why it helps us:** Guides goal ordering in `rust.scm` and `c.scm` (unifying concrete bytecode/header outputs early and deferring branching `conde` goals).
+
+4. **Jason Hemann — *Constraint microKanren in the CLP Scheme*** (miniKanren '19) & **Tabling in miniKanren** (`minikanren.org`)
+   - **Idea:** Grounds constraint microKanren in the classical CLP(X) scheme and explores stream-based tabling to memoize recursive relations and improve termination.
+   - **Why it helps us:** Complements Kudasov's 2026 `defrel/bank` memoization and our suspended-goal constraint store.
+
+---
 
 ### 2026 — 8th miniKanren Workshop (ICFP 2026, Indianapolis, Aug 24, 2026)
 
@@ -169,7 +225,8 @@ The following P0/P1/parallel items are now implemented and verified:
 - **Persistent AVL substitutions, variable-indexed `=/=` watchlists, and suspended-goal primitives (`%mk-suspend`, `%mk-pop-woken`)** in [MiniKanrenPrimitives.java](../src/builtins/scheme/builtins/MiniKanrenPrimitives.java).
 - **On-demand laziness (`delay-goal`), lazy `{Kanren}` set/alist constraints, and Kudasov's `prune` / `defrel/bank`** in [minikanren.sld](../src/prelude/scheme/prelude/minikanren.sld).
 - **Bidirectional Rust evaluation** in [rust.scm](../examples/rust-minikanren/rust.scm), including backward Bun `round_up` and backward Bun `plan_sections`.
-- **Multi-core parallel miniKanren (`ParallelKanren`)** in [ParallelKanren.java](../src/launcher/scheme/launcher/ParallelKanren.java), wired into Nix as `nix run .#parallel-kanren` (pinned directly to GraalVM CE 25.6).
+- **Multi-core parallel miniKanren (`ParallelKanren`)** in [ParallelKanren.java](../src/launcher/scheme/launcher/ParallelKanren.java), with adaptive lazy worker scaling (`createLazy`, `recommendedWorkers`, `mapOrdered`) so small queries stay on 1 core while multi-program batches and sharded inverse searches fan out across CPU cores, wired into Nix as `nix run .#parallel-kanren` (pinned directly to GraalVM CE 25.6).
+- **End-to-end CoCompiler-style Bun AOT compilation & decompilation** ([RustMiniKanrenBunOracleDecompileTest.java](../tests/scheme/test/RustMiniKanrenBunOracleDecompileTest.java)): compiles 12 unmodified upstream Bun AOT files with flake-pinned `rustc` (`//tests:bun_aot_oracle`), compiles real JS expressions to validated 31-section Bun AOT binary images (Header + Functions + SSA Code bytecode) matching `rust.scm` bit-for-bit, runs the forward compiler backward on 5 simultaneous operator/param/constant holes, and structurally decompiles arbitrary `rustc`-compiled JS binary images back to canonical JS source across CPU cores with bit-for-bit round-trip re-compilation verification.
 
 ### Interleaved A/B Benchmark: Normal OpenJDK 25 vs. GraalVM CE 25.6 (1 to 32 Cores)
 

@@ -28,10 +28,15 @@ _LINUX_FILES = [
 
 _BUN_FILES = [
     "src/aot/compile.rs",
+    "src/aot/emit/functions.rs",
     "src/aot/emit/layout.rs",
     "src/aot/emit/mod.rs",
     "src/aot/emit/output.rs",
     "src/aot/emit/positions.rs",
+    "src/aot/ir/body.rs",
+    "src/aot/ir/body_decode.rs",
+    "src/aot/ir/body_walk.rs",
+    "src/aot/ir/ids.rs",
     "src/aot/ir/name_class.rs",
     "src/aot/ir/property_keys.rs",
     "src/aot/ir/sections.rs",

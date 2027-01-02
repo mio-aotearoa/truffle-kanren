@@ -39,10 +39,15 @@ genrule(
 
 _BUN_UPSTREAM_FILES = [
     "src/aot/compile.rs",
+    "src/aot/emit/functions.rs",
     "src/aot/emit/layout.rs",
     "src/aot/emit/mod.rs",
     "src/aot/emit/output.rs",
     "src/aot/emit/positions.rs",
+    "src/aot/ir/body.rs",
+    "src/aot/ir/body_decode.rs",
+    "src/aot/ir/body_walk.rs",
+    "src/aot/ir/ids.rs",
     "src/aot/ir/name_class.rs",
     "src/aot/ir/property_keys.rs",
     "src/aot/ir/sections.rs",
@@ -67,16 +72,20 @@ genrule(
     srcs = [
         "bun-aot-oracle/main.rs",
         "bun-aot-oracle/emit_stubs/external_bodies.rs",
-        "bun-aot-oracle/emit_stubs/functions.rs",
         "bun-aot-oracle/emit_stubs/positions.rs",
         "bun-aot-oracle/emit_stubs/tables.rs",
         "bun-aot-oracle/shims/bun_ast.rs",
         "bun-aot-oracle/shims/bun_paths.rs",
         "bun-aot-oracle/shims/bun_sema.rs",
         "bun-aot-oracle/shims/hashbrown.rs",
+        "@bun_src//:src/aot/emit/functions.rs",
         "@bun_src//:src/aot/emit/layout.rs",
         "@bun_src//:src/aot/emit/mod.rs",
         "@bun_src//:src/aot/emit/output.rs",
+        "@bun_src//:src/aot/ir/body.rs",
+        "@bun_src//:src/aot/ir/body_decode.rs",
+        "@bun_src//:src/aot/ir/body_walk.rs",
+        "@bun_src//:src/aot/ir/ids.rs",
         "@bun_src//:src/aot/ir/name_class.rs",
         "@bun_src//:src/aot/ir/property_keys.rs",
         "@bun_src//:src/aot/ir/sections.rs",
@@ -101,17 +110,21 @@ genrule(
         done
         cp $(location bun-aot-oracle/main.rs) "$$WORK/main.rs"
         cp $(location bun-aot-oracle/emit_stubs/external_bodies.rs) "$$WORK/emit/external_bodies.rs"
-        cp $(location bun-aot-oracle/emit_stubs/functions.rs) "$$WORK/emit/functions.rs"
         cp $(location bun-aot-oracle/emit_stubs/positions.rs) "$$WORK/emit/positions.rs"
         cp $(location bun-aot-oracle/emit_stubs/tables.rs) "$$WORK/emit/tables.rs"
+        cp $(location @bun_src//:src/aot/emit/functions.rs) "$$WORK/emit/functions.rs"
         cp $(location @bun_src//:src/aot/emit/mod.rs) "$$WORK/emit/mod.rs"
         cp $(location @bun_src//:src/aot/emit/layout.rs) "$$WORK/emit/layout.rs"
         cp $(location @bun_src//:src/aot/emit/output.rs) "$$WORK/emit/output.rs"
+        cp $(location @bun_src//:src/aot/ir/body.rs) "$$WORK/ir/body.rs"
+        cp $(location @bun_src//:src/aot/ir/body_decode.rs) "$$WORK/ir/body_decode.rs"
+        cp $(location @bun_src//:src/aot/ir/body_walk.rs) "$$WORK/ir/body_walk.rs"
+        cp $(location @bun_src//:src/aot/ir/ids.rs) "$$WORK/ir/ids.rs"
         cp $(location @bun_src//:src/aot/ir/sections.rs) "$$WORK/ir/sections.rs"
         cp $(location @bun_src//:src/aot/ir/name_class.rs) "$$WORK/ir/name_class.rs"
         cp $(location @bun_src//:src/aot/ir/property_keys.rs) "$$WORK/ir/property_keys.rs"
         cp $(location @bun_src//:src/aot/module_keys.rs) "$$WORK/module_keys.rs"
-        "$$RUSTC" --edition=2024 -O "$$WORK/main.rs" \
+        "$$RUSTC" --edition=2024 --cfg 'feature="ir_text"' -O "$$WORK/main.rs" \
             --extern bun_ast="$$WORK/deps/libbun_ast.rlib" \
             --extern bun_paths="$$WORK/deps/libbun_paths.rlib" \
             --extern bun_sema="$$WORK/deps/libbun_sema.rlib" \

@@ -9,7 +9,7 @@ pub struct ExternalBodies;
 
 impl ExternalBodies {
     pub fn take_from(
-        _functions: &mut Vec<Arc<Function>>,
+        _functions: &mut Vec<Vec<Arc<Function>>>,
         _remap: BodyRemap,
         _in_parallel: InParallel<'_>,
     ) -> ExternalBodies {
