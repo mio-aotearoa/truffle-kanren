@@ -62,6 +62,63 @@ genrule(
     ]),
 )
 
+genrule(
+    name = "bun_aot_oracle",
+    srcs = [
+        "bun-aot-oracle/main.rs",
+        "bun-aot-oracle/emit_stubs/external_bodies.rs",
+        "bun-aot-oracle/emit_stubs/functions.rs",
+        "bun-aot-oracle/emit_stubs/positions.rs",
+        "bun-aot-oracle/emit_stubs/tables.rs",
+        "bun-aot-oracle/shims/bun_ast.rs",
+        "bun-aot-oracle/shims/bun_paths.rs",
+        "bun-aot-oracle/shims/bun_sema.rs",
+        "bun-aot-oracle/shims/hashbrown.rs",
+        "@bun_src//:src/aot/emit/layout.rs",
+        "@bun_src//:src/aot/emit/mod.rs",
+        "@bun_src//:src/aot/emit/output.rs",
+        "@bun_src//:src/aot/ir/name_class.rs",
+        "@bun_src//:src/aot/ir/property_keys.rs",
+        "@bun_src//:src/aot/ir/sections.rs",
+        "@bun_src//:src/aot/module_keys.rs",
+    ],
+    outs = ["bun-aot-oracle/bun_aot_oracle"],
+    cmd = """
+        set -euo pipefail
+        RUSTC=$$(command -v rustc || echo /run/current-system/sw/bin/rustc)
+        WORK=$$(mktemp -d)
+        trap 'rm -rf "$$WORK"' EXIT
+        mkdir -p "$$WORK/emit" "$$WORK/ir" "$$WORK/deps"
+        for c in bun_ast bun_paths bun_sema hashbrown; do
+            case "$$c" in
+                bun_ast) SRC=$(location bun-aot-oracle/shims/bun_ast.rs) ;;
+                bun_paths) SRC=$(location bun-aot-oracle/shims/bun_paths.rs) ;;
+                bun_sema) SRC=$(location bun-aot-oracle/shims/bun_sema.rs) ;;
+                hashbrown) SRC=$(location bun-aot-oracle/shims/hashbrown.rs) ;;
+            esac
+            "$$RUSTC" --edition=2024 --crate-type=rlib --crate-name="$$c" -O "$$SRC" -o "$$WORK/deps/lib$$c.rlib"
+        done
+        cp $(location bun-aot-oracle/main.rs) "$$WORK/main.rs"
+        cp $(location bun-aot-oracle/emit_stubs/external_bodies.rs) "$$WORK/emit/external_bodies.rs"
+        cp $(location bun-aot-oracle/emit_stubs/functions.rs) "$$WORK/emit/functions.rs"
+        cp $(location bun-aot-oracle/emit_stubs/positions.rs) "$$WORK/emit/positions.rs"
+        cp $(location bun-aot-oracle/emit_stubs/tables.rs) "$$WORK/emit/tables.rs"
+        cp $(location @bun_src//:src/aot/emit/mod.rs) "$$WORK/emit/mod.rs"
+        cp $(location @bun_src//:src/aot/emit/layout.rs) "$$WORK/emit/layout.rs"
+        cp $(location @bun_src//:src/aot/emit/output.rs) "$$WORK/emit/output.rs"
+        cp $(location @bun_src//:src/aot/ir/sections.rs) "$$WORK/ir/sections.rs"
+        cp $(location @bun_src//:src/aot/ir/name_class.rs) "$$WORK/ir/name_class.rs"
+        cp $(location @bun_src//:src/aot/ir/property_keys.rs) "$$WORK/ir/property_keys.rs"
+        cp $(location @bun_src//:src/aot/module_keys.rs) "$$WORK/module_keys.rs"
+        "$$RUSTC" --edition=2024 -O "$$WORK/main.rs" \
+            --extern bun_ast="$$WORK/deps/libbun_ast.rlib" \
+            --extern bun_paths="$$WORK/deps/libbun_paths.rlib" \
+            --extern bun_sema="$$WORK/deps/libbun_sema.rlib" \
+            --extern hashbrown="$$WORK/deps/libhashbrown.rlib" \
+            -o $@
+    """,
+)
+
 _LINUX_UPSTREAM_FILES = [
     "include/asm-generic/bitops/__ffs.h",
     "include/asm-generic/bitops/__fls.h",
@@ -215,6 +272,11 @@ unit_tests(
         "PrimitiveRegistryTest": ["scheme/test/primitives.txt"],
         "RustMiniKanrenAotArrayTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenAotTest": [":rust_minikanren_fixture"],
+        "RustMiniKanrenBunOracleDecompileTest": [
+            ":rust_minikanren_fixture",
+            ":bun_upstream_fixture",
+            ":bun_aot_oracle",
+        ],
         "RustMiniKanrenLayoutTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenPatternTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenRealBunTest": [
@@ -234,6 +296,7 @@ unit_tests(
         "CMiniKanrenTest": ["scheme/test/CMiniKanrenFixture.java"],
         "RustMiniKanrenAotArrayTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenAotTest": ["scheme/test/RustMiniKanrenFixture.java"],
+        "RustMiniKanrenBunOracleDecompileTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenLayoutTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenPatternTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenRealBunTest": ["scheme/test/RustMiniKanrenFixture.java"],

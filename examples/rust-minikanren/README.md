@@ -75,6 +75,15 @@ entire `src/aot/` compiler crate verbatim, and
 `src/aot/ir/sections.rs` forward and in reverse (including Bun's full
 31-variant `ProgramList` schema, `const fn` keyword tables, mutable
 `SectionWriter`, and reverse `Loader`/`PropertyKeyKind` synthesis).
+`tests/scheme/test/RustMiniKanrenBunOracleDecompileTest.java` further compiles
+the same unmodified upstream Bun AOT files with native `rustc --edition=2024`
+(`//tests:bun_aot_oracle`), asserts bit-for-bit compilation equivalence against
+`rust.scm` (including the 66-word / 264-byte 31-section wire header), and
+verifies round-trip decompilation from `rustc`-compiled outputs back through
+`rust.scm` and re-compilation with the `rustc` binary—using `ParallelKanren`'s
+adaptive lazy multi-core pool (`createLazy` / `mapOrdered`) to stay single-core
+for small queries and fan out across CPU cores when decompiling batches or
+sharded multi-section pre-image searches.
 [Bun's AOT emitter layout](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L135-L160) ·
 [Section indexes](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L60-L61) ·
 [Header-size constant](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L14) ·

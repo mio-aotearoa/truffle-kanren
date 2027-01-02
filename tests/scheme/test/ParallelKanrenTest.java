@@ -83,4 +83,31 @@ public class ParallelKanrenTest {
             assertTrue(result.tasksCompleted() == 12);
         }
     }
+
+    @Test
+    public void lazyPoolStaysSingleCoreBelowThresholdAndScalesUpWhenBeneficial() {
+        String setup = """
+                        (import (scheme base) (minikanren))
+                        (define (double-plus-one n)
+                          (run 1 (q) (== q (+ (* n 2) 1))))
+                        """;
+        int maxWorkers = Math.min(4, Runtime.getRuntime().availableProcessors());
+        try (ParallelKanren pool = ParallelKanren.createLazy(setup, "double-plus-one", maxWorkers)) {
+            assertEquals(1, pool.initializedWorkers());
+
+            // Below threshold: runs on worker 0 without spinning up extra contexts.
+            ParallelKanren.OrderedResult single = pool.mapOrdered(List.of(10), 2);
+            assertEquals(1, single.workersUsed());
+            assertEquals(1, pool.initializedWorkers());
+            assertEquals(List.of("((21))"), single.results());
+
+            // Above threshold: fans out across cores while preserving exact input order.
+            List<Integer> batch = List.of(1, 2, 3, 4, 5, 6, 7, 8);
+            ParallelKanren.OrderedResult multi = pool.mapOrdered(batch, 2);
+            assertEquals(maxWorkers, multi.workersUsed());
+            assertEquals(maxWorkers, pool.initializedWorkers());
+            assertEquals(List.of("((3))", "((5))", "((7))", "((9))", "((11))", "((13))", "((15))", "((17))"),
+                            multi.results());
+        }
+    }
 }

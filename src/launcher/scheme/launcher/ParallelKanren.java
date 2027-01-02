@@ -39,30 +39,50 @@ public final class ParallelKanren implements AutoCloseable {
 
     private static final String LANGUAGE = "scheme";
 
+    /** Minimum task count before fanning out across multiple CPU cores by default. */
+    public static final int DEFAULT_PARALLEL_THRESHOLD = 2;
+
     /** Result of a parallel search across worker contexts. */
     public record SearchResult(List<String> answers, int workers, int tasksCompleted, long elapsedNanos) {
     }
 
+    /** Order-preserving result of mapping tasks across one or more worker contexts. */
+    public record OrderedResult(List<String> results, int workersUsed, long elapsedNanos) {
+    }
+
     private final int workers;
+    private final Source setupSource;
     private final Worker[] workerList;
 
     private static final class Worker {
-        final ExecutorService executor;
+        final int index;
+        volatile ExecutorService executor;
         volatile Context context;
         volatile Value evaluator;
 
         Worker(int index) {
-            this.executor = Executors.newSingleThreadExecutor(r -> {
-                Thread t = new Thread(r, "minikanren-worker-" + index);
-                t.setDaemon(true);
-                return t;
-            });
+            this.index = index;
         }
     }
 
-    private ParallelKanren(int workers, Worker[] workerList) {
+    private ParallelKanren(int workers, Source setupSource, Worker[] workerList) {
         this.workers = workers;
+        this.setupSource = setupSource;
         this.workerList = workerList;
+    }
+
+    /**
+     * Returns how many workers should run a batch of {@code taskCount} independent tasks given
+     * {@code parallelThreshold} and {@code maxWorkers}. Returns {@code 1} when multicore fan-out is
+     * not beneficial (below threshold, single task, or single core).
+     */
+    public static int recommendedWorkers(int taskCount, int parallelThreshold, int maxWorkers) {
+        int threshold = Math.max(1, parallelThreshold);
+        int cap = Math.max(1, maxWorkers);
+        if (taskCount <= 1 || taskCount < threshold || cap == 1) {
+            return 1;
+        }
+        return Math.min(cap, taskCount);
     }
 
     /** Creates a warm worker pool using all available CPU cores. */
@@ -77,20 +97,65 @@ public final class ParallelKanren implements AutoCloseable {
      */
     public static ParallelKanren create(String setupProgram, String handlerExpr, int requestedWorkers) {
         int count = Math.max(1, requestedWorkers);
+        ParallelKanren pool = createEmpty(setupProgram, handlerExpr, count);
+        pool.ensureWorkersInitialized(count);
+        return pool;
+    }
+
+    /**
+     * Creates a lazy multi-core pool capped at all available CPU cores: only worker 0 is
+     * initialized upfront, and additional workers are started in parallel on demand only when a
+     * batch crosses the parallelization threshold.
+     */
+    public static ParallelKanren createLazy(String setupProgram, String handlerExpr) {
+        return createLazy(setupProgram, handlerExpr, Runtime.getRuntime().availableProcessors());
+    }
+
+    /**
+     * Creates a lazy multi-core pool capped at {@code maxWorkers}: only worker 0 is initialized
+     * upfront, avoiding multi-context startup overhead for single-core queries while scaling up
+     * across cores when a batch is large enough to benefit.
+     */
+    public static ParallelKanren createLazy(String setupProgram, String handlerExpr, int maxWorkers) {
+        int count = Math.max(1, maxWorkers);
+        ParallelKanren pool = createEmpty(setupProgram, handlerExpr, count);
+        pool.ensureWorkersInitialized(1);
+        return pool;
+    }
+
+    private static ParallelKanren createEmpty(String setupProgram, String handlerExpr, int count) {
         Worker[] workerList = new Worker[count];
         for (int i = 0; i < count; i++) {
             workerList[i] = new Worker(i);
         }
         Source setup = Source.newBuilder(LANGUAGE, setupProgram + "\n" + handlerExpr, "parallel-kanren-setup.scm").buildLiteral();
-        List<Future<?>> initFutures = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) {
+        return new ParallelKanren(count, setup, workerList);
+    }
+
+    private synchronized void ensureWorkersInitialized(int needed) {
+        int limit = Math.min(workers, Math.max(1, needed));
+        List<Future<?>> initFutures = new ArrayList<>();
+        for (int i = 0; i < limit; i++) {
             final Worker worker = workerList[i];
+            if (worker.evaluator != null) {
+                continue;
+            }
+            if (worker.executor == null) {
+                worker.executor = Executors.newSingleThreadExecutor(r -> {
+                    Thread t = new Thread(r, "minikanren-worker-" + worker.index);
+                    t.setDaemon(true);
+                    return t;
+                });
+            }
             initFutures.add(worker.executor.submit(() -> {
                 Context ctx = Context.newBuilder(LANGUAGE).out(OutputStream.nullOutputStream()).err(OutputStream.nullOutputStream()).build();
-                Value evalFn = ctx.eval(setup);
+                Value evalFn = ctx.eval(setupSource);
                 worker.context = ctx;
                 worker.evaluator = evalFn;
             }));
+        }
+        if (initFutures.isEmpty()) {
+            return;
         }
         try {
             for (Future<?> f : initFutures) {
@@ -100,23 +165,47 @@ public final class ParallelKanren implements AutoCloseable {
             closeWorkers(workerList);
             throw new RuntimeException("Failed to initialize parallel miniKanren workers", e);
         }
-        return new ParallelKanren(count, workerList);
     }
 
     public int workers() {
         return workers;
     }
 
+    /** Returns how many worker contexts have been initialized so far. */
+    public int initializedWorkers() {
+        int count = 0;
+        for (Worker w : workerList) {
+            if (w.evaluator != null) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     /**
-     * Evaluates independent branch tasks across all warm worker contexts using dynamic work
-     * stealing. Each argument in {@code tasks} is passed directly to the worker's compiled Scheme
-     * handler procedure. When {@code maxAnswers > 0}, work stops as soon as {@code maxAnswers}
-     * non-empty results have been collected.
+     * Evaluates independent branch tasks using adaptive multicore scheduling (default threshold
+     * {@link #DEFAULT_PARALLEL_THRESHOLD}). Small batches stay on worker 0; larger batches fan out
+     * across warm worker contexts using dynamic work stealing. When {@code maxAnswers > 0}, work
+     * stops as soon as {@code maxAnswers} non-empty results have been collected.
      */
     public SearchResult search(List<?> tasks, int maxAnswers) {
+        return search(tasks, maxAnswers, DEFAULT_PARALLEL_THRESHOLD);
+    }
+
+    /**
+     * Evaluates independent branch tasks with an explicit {@code parallelThreshold}: batches with
+     * fewer than {@code parallelThreshold} tasks stay on a single core (worker 0), while batches at
+     * or above the threshold scale out up to {@code min(workers, tasks.size())} cores.
+     */
+    public SearchResult search(List<?> tasks, int maxAnswers, int parallelThreshold) {
         long start = System.nanoTime();
         if (tasks.isEmpty()) {
-            return new SearchResult(List.of(), workers, 0, System.nanoTime() - start);
+            return new SearchResult(List.of(), 0, 0, System.nanoTime() - start);
+        }
+        int activeWorkers = recommendedWorkers(tasks.size(), parallelThreshold, workers);
+        ensureWorkersInitialized(activeWorkers);
+        if (activeWorkers == 1) {
+            return runSearchSingleWorker(workerList[0], tasks, maxAnswers, start);
         }
         ConcurrentLinkedQueue<Object> queue = new ConcurrentLinkedQueue<>(tasks);
         ConcurrentLinkedQueue<String> collected = new ConcurrentLinkedQueue<>();
@@ -125,7 +214,6 @@ public final class ParallelKanren implements AutoCloseable {
         AtomicBoolean stop = new AtomicBoolean(false);
         AtomicReference<Throwable> failure = new AtomicReference<>();
 
-        int activeWorkers = Math.min(workers, tasks.size());
         CountDownLatch done = new CountDownLatch(activeWorkers);
         for (int i = 0; i < activeWorkers; i++) {
             final Worker worker = workerList[i];
@@ -160,18 +248,117 @@ public final class ParallelKanren implements AutoCloseable {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted while waiting for parallel miniKanren search", e);
         }
-        Throwable err = failure.get();
+        rethrowIfPresent(failure.get());
+        List<String> results = new ArrayList<>(collected);
+        if (maxAnswers > 0 && results.size() > maxAnswers) {
+            results = new ArrayList<>(results.subList(0, maxAnswers));
+        }
+        return new SearchResult(Collections.unmodifiableList(results), activeWorkers, completedTasks.get(), System.nanoTime() - start);
+    }
+
+    /**
+     * Evaluates every task and returns results in exact input order, using multicore fan-out when
+     * {@code tasks.size() >= DEFAULT_PARALLEL_THRESHOLD}.
+     */
+    public OrderedResult mapOrdered(List<?> tasks) {
+        return mapOrdered(tasks, DEFAULT_PARALLEL_THRESHOLD);
+    }
+
+    /**
+     * Evaluates every task and returns results in exact input order. Runs on worker 0 when
+     * {@code tasks.size() < parallelThreshold} (avoiding unnecessary thread synchronization and
+     * lazy context initialization), and distributes tasks across up to
+     * {@code min(workers, tasks.size())} CPU cores otherwise.
+     */
+    public OrderedResult mapOrdered(List<?> tasks, int parallelThreshold) {
+        long start = System.nanoTime();
+        if (tasks.isEmpty()) {
+            return new OrderedResult(List.of(), 0, System.nanoTime() - start);
+        }
+        int activeWorkers = recommendedWorkers(tasks.size(), parallelThreshold, workers);
+        ensureWorkersInitialized(activeWorkers);
+        String[] outputs = new String[tasks.size()];
+        if (activeWorkers == 1) {
+            try {
+                workerList[0].executor.submit(() -> {
+                    for (int i = 0; i < tasks.size(); i++) {
+                        outputs[i] = workerList[0].evaluator.execute(tasks.get(i)).toString();
+                    }
+                }).get();
+            } catch (Exception e) {
+                throw unwrapExecutionException(e);
+            }
+            return new OrderedResult(Collections.unmodifiableList(Arrays.asList(outputs)), 1, System.nanoTime() - start);
+        }
+
+        AtomicInteger nextIndex = new AtomicInteger(0);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(activeWorkers);
+        for (int i = 0; i < activeWorkers; i++) {
+            final Worker worker = workerList[i];
+            worker.executor.execute(() -> {
+                try {
+                    while (failure.get() == null) {
+                        int idx = nextIndex.getAndIncrement();
+                        if (idx >= tasks.size()) {
+                            break;
+                        }
+                        outputs[idx] = worker.evaluator.execute(tasks.get(idx)).toString();
+                    }
+                } catch (Throwable t) {
+                    failure.compareAndSet(null, t);
+                } finally {
+                    done.countDown();
+                }
+            });
+        }
+        try {
+            done.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted while waiting for ordered parallel miniKanren map", e);
+        }
+        rethrowIfPresent(failure.get());
+        return new OrderedResult(Collections.unmodifiableList(Arrays.asList(outputs)), activeWorkers, System.nanoTime() - start);
+    }
+
+    private static SearchResult runSearchSingleWorker(Worker worker, List<?> tasks, int maxAnswers, long start) {
+        List<String> collected = new ArrayList<>();
+        AtomicInteger completedTasks = new AtomicInteger();
+        try {
+            worker.executor.submit(() -> {
+                for (Object task : tasks) {
+                    String result = worker.evaluator.execute(task).toString();
+                    completedTasks.incrementAndGet();
+                    if (!"()".equals(result) && !"#f".equals(result)) {
+                        collected.add(result);
+                        if (maxAnswers > 0 && collected.size() >= maxAnswers) {
+                            break;
+                        }
+                    }
+                }
+            }).get();
+        } catch (Exception e) {
+            throw unwrapExecutionException(e);
+        }
+        return new SearchResult(Collections.unmodifiableList(collected), 1, completedTasks.get(), System.nanoTime() - start);
+    }
+
+    private static void rethrowIfPresent(Throwable err) {
         if (err != null) {
             if (err instanceof RuntimeException re) {
                 throw re;
             }
             throw new RuntimeException(err);
         }
-        List<String> results = new ArrayList<>(collected);
-        if (maxAnswers > 0 && results.size() > maxAnswers) {
-            results = new ArrayList<>(results.subList(0, maxAnswers));
+    }
+
+    private static RuntimeException unwrapExecutionException(Exception e) {
+        Throwable cause = e.getCause() != null ? e.getCause() : e;
+        if (cause instanceof RuntimeException re) {
+            return re;
         }
-        return new SearchResult(Collections.unmodifiableList(results), activeWorkers, completedTasks.get(), System.nanoTime() - start);
+        return new RuntimeException(cause);
     }
 
     /**
@@ -302,7 +489,7 @@ public final class ParallelKanren implements AutoCloseable {
 
     private static void closeWorkers(Worker[] workers) {
         for (Worker w : workers) {
-            if (w == null) {
+            if (w == null || w.executor == null) {
                 continue;
             }
             try {

@@ -66,6 +66,7 @@
           pkgs.git
           pkgs.gh           # session protocol in AGENTS.md
           pkgs.chibi        # running programs under chibi, benchmark report
+          pkgs.rustc        # native Rust compiler for Bun AOT differential oracle
           graalvm
         ];
         shellHook = ''
@@ -96,6 +97,7 @@
           packages = [
             pkgs.bazelisk
             (pkgs.writeShellScriptBin "bazel" ''exec ${pkgs.bazelisk}/bin/bazelisk "$@"'')
+            pkgs.rustc
             graalvm
           ];
         };
