@@ -1,11 +1,14 @@
 package scheme.test;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,7 +17,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.IntStream;
 
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
@@ -98,15 +100,97 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
                     }
                     """;
 
-    // End-to-end Bun AOT JS-expression compiler (matching src/aot/lower/operator.rs lowering rules
-    // and src/aot/ir/body_decode.rs SSA wire format) + CoCompiler-style self-verifying decompiler,
-    // composed directly with unmodified upstream emit/mod.rs + emit/layout.rs.
-    private static final String JS_AOT_COMPILER_AND_DECOMPILER = """
+    // Minimal Bun HIR / FunctionBuilder / FunctionLowering schema host types so UNMODIFIED
+    // upstream `src/aot/lower/operator.rs` (`lower_unary`, `emit_binary`, `emit_comparison`,
+    // `classify_operator`, `get_precedence`, `needs_parentheses`) executes verbatim inside
+    // `rust.scm` alongside unmodified `src/aot/emit/{mod,layout}.rs`.
+    private static final String BUN_LOWERING_HOST_SHIM = """
                     const ABSENT_WORD: u32 = 4294967295;
-                    enum UnOp { Plus, Minus, BitNot, Not }
+                    enum UnOp {
+                        Plus, Minus, BitNot, Not, Typeof, Void, Delete,
+                        PreInc, PreDec, PostInc, PostDec,
+                    }
                     enum BinOp {
-                        Add, Sub, Mul, Div, Rem, BitAnd, BitOr, BitXor,
-                        Shl, Shr, Lt, Le, Gt, Ge, EqEqEq, NotEqEq,
+                        Comma, Nullish, Or, And, BitOr, BitXor, BitAnd,
+                        EqEq, NotEq, EqEqEq, NotEqEq,
+                        Lt, Le, Gt, Ge, In, Instanceof,
+                        Shl, Shr, UShr, Add, Sub, Mul, Div, Rem, Pow,
+                    }
+                    enum ExprKind {
+                        Param(u32),
+                        Int(u32),
+                        Unary { op: UnOp, operand: usize },
+                        Binary { op: BinOp, left: usize, right: usize },
+                    }
+                    struct HirExpr { kind: ExprKind, pos: u32 }
+                    struct FileLowering { hir: Vec<HirExpr> }
+                    struct FunctionBuilder { next_value: u32, words: Vec<u32> }
+                    impl FunctionBuilder {
+                        fn emit1(&mut self, op: u32, a: u32) -> u32 {
+                            let id = self.next_value;
+                            self.next_value += 1;
+                            self.words.push(op);
+                            self.words.push(ABSENT_WORD);
+                            self.words.push(a);
+                            id
+                        }
+                        fn emit2(&mut self, op: u32, a: u32, b: u32) -> u32 {
+                            let id = self.next_value;
+                            self.next_value += 1;
+                            self.words.push(op);
+                            self.words.push(ABSENT_WORD);
+                            self.words.push(a);
+                            self.words.push(b);
+                            id
+                        }
+                        fn record_position(&mut self, _p: u32) {}
+                        fn int32(&mut self, n: u32) -> u32 { self.emit1(1, n) }
+                        fn negate(&mut self, v: u32) -> u32 { self.emit1(2, v) }
+                        fn bit_not(&mut self, v: u32) -> u32 { self.emit1(3, v) }
+                        fn to_boolean(&mut self, v: u32) -> u32 { self.emit1(4, v) }
+                        fn logical_not(&mut self, v: u32) -> u32 { self.emit1(5, v) }
+                        fn to_number(&mut self, v: u32) -> u32 { self.emit1(6, v) }
+                        fn undefined(&mut self) -> u32 { 0 }
+                        fn type_of(&mut self, v: u32) -> u32 { self.emit1(8, v) }
+                        fn add(&mut self, l: u32, r: u32) -> u32 { self.emit2(10, l, r) }
+                        fn sub(&mut self, l: u32, r: u32) -> u32 { self.emit2(11, l, r) }
+                        fn mul(&mut self, l: u32, r: u32) -> u32 { self.emit2(12, l, r) }
+                        fn div(&mut self, l: u32, r: u32) -> u32 { self.emit2(13, l, r) }
+                        fn mod_value(&mut self, l: u32, r: u32) -> u32 { self.emit2(14, l, r) }
+                        fn bit_and(&mut self, l: u32, r: u32) -> u32 { self.emit2(15, l, r) }
+                        fn bit_or(&mut self, l: u32, r: u32) -> u32 { self.emit2(16, l, r) }
+                        fn bit_xor(&mut self, l: u32, r: u32) -> u32 { self.emit2(17, l, r) }
+                        fn l_shift(&mut self, l: u32, r: u32) -> u32 { self.emit2(18, l, r) }
+                        fn r_shift(&mut self, l: u32, r: u32) -> u32 { self.emit2(19, l, r) }
+                        fn less(&mut self, l: u32, r: u32) -> u32 { self.emit2(20, l, r) }
+                        fn less_eq(&mut self, l: u32, r: u32) -> u32 { self.emit2(21, l, r) }
+                        fn greater(&mut self, l: u32, r: u32) -> u32 { self.emit2(22, l, r) }
+                        fn greater_eq(&mut self, l: u32, r: u32) -> u32 { self.emit2(23, l, r) }
+                        fn strict_eq(&mut self, l: u32, r: u32) -> u32 { self.emit2(24, l, r) }
+                        fn eq(&mut self, l: u32, r: u32) -> u32 { self.emit2(25, l, r) }
+                        fn pow(&mut self, l: u32, r: u32) -> u32 { self.emit2(26, l, r) }
+                        fn ur_shift(&mut self, l: u32, r: u32) -> u32 { self.emit2(27, l, r) }
+                        fn instance_of(&mut self, l: u32, r: u32, _w: Option<u32>) -> u32 { self.emit2(28, l, r) }
+                        fn elem_has(&mut self, o: u32, k: u32) -> u32 { self.emit2(29, o, k) }
+                    }
+                    struct FunctionLowering { file: FileLowering, builder: FunctionBuilder }
+                    impl FunctionLowering {
+                        fn set_position(&mut self, _p: u32) {}
+                        fn lower_expression(&mut self, expr: usize) -> u32 {
+                            let kind = self.file.hir[expr].kind;
+                            match kind {
+                                ExprKind::Param(idx) => idx,
+                                ExprKind::Int(n) => self.builder.int32(n),
+                                // Delegates to UNMODIFIED upstream `src/aot/lower/operator.rs::lower_unary`!
+                                ExprKind::Unary { op, operand } => lower_unary(self, expr),
+                                // Delegates to UNMODIFIED upstream `src/aot/lower/operator.rs::emit_binary`!
+                                ExprKind::Binary { op, left, right } => {
+                                    let l = self.lower_expression(left);
+                                    let r = self.lower_expression(right);
+                                    self.emit_binary(op, l, r)
+                                }
+                            }
+                        }
                     }
                     enum JsExpr {
                         Param(u32),
@@ -114,91 +198,45 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
                         Unary(UnOp, JsExpr),
                         Binary(BinOp, JsExpr, JsExpr),
                     }
-                    fn binop_opcode(op: BinOp) -> u32 {
-                        match op {
-                            BinOp::Add => 10,
-                            BinOp::Sub => 11,
-                            BinOp::Mul => 12,
-                            BinOp::Div => 13,
-                            BinOp::Rem => 14,
-                            BinOp::BitAnd => 15,
-                            BinOp::BitOr => 16,
-                            BinOp::BitXor => 17,
-                            BinOp::Shl => 18,
-                            BinOp::Shr => 19,
-                            BinOp::Lt => 20,
-                            BinOp::Le => 21,
-                            BinOp::Gt => 22,
-                            BinOp::Ge => 23,
-                            BinOp::EqEqEq => 24,
-                            BinOp::NotEqEq => 24,
-                        }
-                    }
-                    fn opcode_to_binop(code: u32) -> BinOp {
-                        match code {
-                            10 => BinOp::Add,
-                            11 => BinOp::Sub,
-                            12 => BinOp::Mul,
-                            13 => BinOp::Div,
-                            14 => BinOp::Rem,
-                            15 => BinOp::BitAnd,
-                            16 => BinOp::BitOr,
-                            17 => BinOp::BitXor,
-                            18 => BinOp::Shl,
-                            19 => BinOp::Shr,
-                            20 => BinOp::Lt,
-                            21 => BinOp::Le,
-                            22 => BinOp::Gt,
-                            23 => BinOp::Ge,
-                            _ => BinOp::EqEqEq,
-                        }
-                    }
-                    fn emit_1(op_word: u32, a: u32, next_id: u32, instrs: Vec<u32>) -> (u32, u32, Vec<u32>) {
-                        let mut out = instrs;
-                        out.push(op_word);
-                        out.push(ABSENT_WORD);
-                        out.push(a);
-                        (next_id, next_id + 1, out)
-                    }
-                    fn emit_2(op_word: u32, a: u32, b: u32, next_id: u32, instrs: Vec<u32>) -> (u32, u32, Vec<u32>) {
-                        let mut out = instrs;
-                        out.push(op_word);
-                        out.push(ABSENT_WORD);
-                        out.push(a);
-                        out.push(b);
-                        (next_id, next_id + 1, out)
-                    }
-                    fn lower_expr(expr: JsExpr, next_id: u32, instrs: Vec<u32>) -> (u32, u32, Vec<u32>) {
+                    fn build_hir(expr: JsExpr, hir: Vec<HirExpr>) -> (usize, Vec<HirExpr>) {
                         match expr {
-                            JsExpr::Param(idx) => (idx, next_id, instrs),
-                            JsExpr::Int(n) => emit_1(1, n, next_id, instrs),
+                            JsExpr::Param(idx) => {
+                                let mut out = hir;
+                                let id = out.len();
+                                out.push(HirExpr { kind: ExprKind::Param(idx), pos: 0 });
+                                (id, out)
+                            }
+                            JsExpr::Int(n) => {
+                                let mut out = hir;
+                                let id = out.len();
+                                out.push(HirExpr { kind: ExprKind::Int(n), pos: 0 });
+                                (id, out)
+                            }
                             JsExpr::Unary(op, inner) => {
-                                let (v, id1, w1) = lower_expr(inner, next_id, instrs);
-                                match op {
-                                    UnOp::Plus => emit_1(6, v, id1, w1),
-                                    UnOp::Minus => emit_1(2, v, id1, w1),
-                                    UnOp::BitNot => emit_1(3, v, id1, w1),
-                                    UnOp::Not => {
-                                        let (b, id2, w2) = emit_1(4, v, id1, w1);
-                                        emit_1(5, b, id2, w2)
-                                    }
-                                }
+                                let (op_id, h1) = build_hir(inner, hir);
+                                let mut out = h1;
+                                let id = out.len();
+                                out.push(HirExpr { kind: ExprKind::Unary { op, operand: op_id }, pos: 0 });
+                                (id, out)
                             }
                             JsExpr::Binary(op, left, right) => {
-                                let (l, id1, w1) = lower_expr(left, next_id, instrs);
-                                let (r, id2, w2) = lower_expr(right, id1, w1);
-                                match op {
-                                    BinOp::NotEqEq => {
-                                        let (t, id3, w3) = emit_2(24, l, r, id2, w2);
-                                        emit_1(5, t, id3, w3)
-                                    }
-                                    other => emit_2(binop_opcode(other), l, r, id2, w2),
-                                }
+                                let (l_id, h1) = build_hir(left, hir);
+                                let (r_id, h2) = build_hir(right, h1);
+                                let mut out = h2;
+                                let id = out.len();
+                                out.push(HirExpr { kind: ExprKind::Binary { op, left: l_id, right: r_id }, pos: 0 });
+                                (id, out)
                             }
                         }
                     }
-                    fn compile_bun_aot_expr(expr: JsExpr, param_count: u32) -> (u32, Vec<u32>, Vec<u32>, Vec<u32>) {
-                        let (ret_val, next_val, instrs) = lower_expr(expr, param_count, Vec::new());
+                    fn compile_via_bun_aot(expr: JsExpr, param_count: u32) -> (u32, Vec<u32>, Vec<u32>, Vec<u32>) {
+                        let (root, hir) = build_hir(expr, Vec::new());
+                        let mut lowering = FunctionLowering {
+                            file: FileLowering { hir },
+                            builder: FunctionBuilder { next_value: param_count, words: Vec::new() },
+                        };
+                        let ret_val = lowering.lower_expression(root);
+                        let next_val = lowering.builder.next_value;
                         let local_count = next_val - param_count;
                         let mut code = Vec::new();
                         code.push(0);
@@ -210,7 +248,7 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
                             code.push(ABSENT_WORD);
                             pi += 1;
                         }
-                        code.extend_from_slice(&instrs);
+                        code.extend_from_slice(&lowering.builder.words);
                         code.push(1);
                         code.push(ABSENT_WORD);
                         code.push(0);
@@ -239,8 +277,17 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
                         }
                         (header.size_in_bytes, header.to_wire_words(), fn_words, code)
                     }
+                    fn opcode_to_binop(code: u32) -> BinOp {
+                        match code {
+                            10 => BinOp::Add, 11 => BinOp::Sub, 12 => BinOp::Mul, 13 => BinOp::Div,
+                            14 => BinOp::Rem, 15 => BinOp::BitAnd, 16 => BinOp::BitOr, 17 => BinOp::BitXor,
+                            18 => BinOp::Shl, 19 => BinOp::Shr, 20 => BinOp::Lt, 21 => BinOp::Le,
+                            22 => BinOp::Gt, 23 => BinOp::Ge, 24 => BinOp::EqEqEq, 25 => BinOp::EqEq,
+                            26 => BinOp::Pow, 27 => BinOp::UShr, _ => BinOp::EqEqEq,
+                        }
+                    }
                     fn opcode_arity(op: u32) -> u32 {
-                        if op <= 6 { 1 } else { 2 }
+                        if op <= 8 { 1 } else { 2 }
                     }
                     fn lift_value(id: u32, param_count: u32, ops: &Vec<u32>, arg1s: &Vec<u32>, arg2s: &Vec<u32>) -> JsExpr {
                         if id < param_count {
@@ -259,8 +306,6 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
                         } else if op == 6 {
                             JsExpr::Unary(UnOp::Plus, lift_value(a, param_count, ops, arg1s, arg2s))
                         } else if op == 5 {
-                            // LogicalNot: distinguish Bun's !(expr) [ToBoolean -> LogicalNot]
-                            // from a !== b [StrictEqual -> LogicalNot] (src/aot/lower/operator.rs)!
                             let src_idx = (a - param_count) as usize;
                             let src_op = ops[src_idx];
                             if src_op == 4 {
@@ -306,9 +351,8 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
                         }
                         let ret_val = code[pos + 3];
                         let ast = lift_value(ret_val, param_count, &ops, &arg1s, &arg2s);
-                        // CoCompiler verification: re-run the forward Bun AOT compiler on the
-                        // lifted AST and unify bit-for-bit against the rustc-compiled image!
-                        let (sz, hdr, fnw, recode) = compile_bun_aot_expr(ast, param_count);
+                        // CoCompiler verification through UNMODIFIED upstream Bun `lower/operator.rs` + `emit/layout.rs`!
+                        let (sz, hdr, fnw, recode) = compile_via_bun_aot(ast, param_count);
                         assert_eq!(sz, expected_size);
                         assert_eq!(hdr, expected_header);
                         assert_eq!(fnw, expected_fn);
@@ -321,11 +365,13 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
     private static String rustProgram;
     private static String bunModRs;
     private static String bunLayoutRs;
+    private static String bunOperatorRs;
     private static String bunSectionsRs;
     private static String bunNameClassRs;
     private static String bunPropertyKeysRs;
     private static String bunModuleKeysRs;
     private static String emitBase;
+    private static String compilerBase;
 
     private static String readUpstream(String name) throws IOException {
         String path = "/rust-minikanren/upstream-bun/" + name;
@@ -349,11 +395,13 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
         }
         bunModRs = readUpstream("emit/mod.rs");
         bunLayoutRs = readUpstream("emit/layout.rs");
+        bunOperatorRs = readUpstream("lower/operator.rs");
         bunSectionsRs = readUpstream("ir/sections.rs");
         bunNameClassRs = readUpstream("ir/name_class.rs");
         bunPropertyKeysRs = readUpstream("ir/property_keys.rs");
         bunModuleKeysRs = readUpstream("module_keys.rs");
         emitBase = FULL_31_SCHEMA + "\n" + bunModRs + "\n" + bunLayoutRs + "\n";
+        compilerBase = emitBase + "\n" + BUN_LOWERING_HOST_SHIM + "\n" + bunOperatorRs + "\n";
     }
 
     @AfterClass
@@ -391,14 +439,6 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
 
     private static String escapeSchemeString(String s) {
         return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
-    }
-
-    private static String runOracleUnchecked(String... args) {
-        try {
-            return runOracle(args);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
     }
 
     // -----------------------------------------------------------------------
@@ -750,10 +790,12 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
     @Test
     public void decompileBatchOfRustcCompiled31SectionImagesAcrossCores() throws Exception {
         int batchSize = 12;
-        // Compile all 12 distinct 31-section Bun AOT binary images in parallel using native rustc oracle.
-        List<String> compiledOutputs = IntStream.range(0, batchSize).parallel().mapToObj(fnCount -> runOracleUnchecked("emit-program", "3", "2", Integer.toString(fnCount))).toList();
+        // Compile all 12 distinct 31-section Bun AOT binary images using native rustc oracle.
+        List<String> compiledOutputs = new ArrayList<>(batchSize);
         List<String> compiledHeaderDatums = new ArrayList<>(batchSize);
-        for (String out : compiledOutputs) {
+        for (int fnCount = 0; fnCount < batchSize; fnCount++) {
+            String out = runOracle("emit-program", "3", "2", Integer.toString(fnCount));
+            compiledOutputs.add(out);
             String[] parts = out.split(" ");
             assertEquals("OK", parts[0]);
             compiledHeaderDatums.add(formatWordsAsSchemeArray(parts[2]));
@@ -795,12 +837,13 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
                 assertEquals("((" + fnCount + "))", batch.results().get(fnCount));
             }
 
-            // Round-trip re-compile every decompiled count through native rustc oracle in parallel.
-            List<String> recompiled = IntStream.range(0, batchSize).parallel().mapToObj(i -> {
+            // Round-trip re-compile every decompiled count through native rustc oracle.
+            List<String> recompiled = new ArrayList<>(batchSize);
+            for (int i = 0; i < batchSize; i++) {
                 String answer = batch.results().get(i);
                 String recovered = answer.substring(2, answer.length() - 2);
-                return runOracleUnchecked("emit-program", "3", "2", recovered);
-            }).toList();
+                recompiled.add(runOracle("emit-program", "3", "2", recovered));
+            }
             assertEquals(compiledOutputs, recompiled);
         }
     }
@@ -941,7 +984,7 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
     }
 
     @SuppressWarnings("unchecked")
-    private static String formatDecompiledJsExpr(Object node, int parentPrec, boolean isRightChild) {
+    private static String formatDecompiledJsExpr(Object node, List<String> params, int parentPrec, boolean isRightChild) {
         List<Object> v = (List<Object>) node;
         if (v.size() < 4 || !"variant".equals(v.get(0))) {
             throw new AssertionError("Unexpected decompiled JsExpr node: " + v);
@@ -949,7 +992,7 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
         String variant = (String) v.get(2);
         List<Object> fields = (List<Object>) v.get(3);
         return switch (variant) {
-            case "Param" -> fields.get(0).equals("0") ? "x" : "y";
+            case "Param" -> params.get(Integer.parseInt((String) fields.get(0)));
             case "Int" -> (String) fields.get(0);
             case "Unary" -> {
                 String op = (String) ((List<Object>) fields.get(0)).get(2);
@@ -960,14 +1003,14 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
                     case "Not" -> "!";
                     default -> throw new IllegalArgumentException("Unknown UnOp: " + op);
                 };
-                String inner = formatDecompiledJsExpr(fields.get(1), 13, false);
+                String inner = formatDecompiledJsExpr(fields.get(1), params, 13, false);
                 yield sym + inner;
             }
             case "Binary" -> {
                 String op = (String) ((List<Object>) fields.get(0)).get(2);
                 int prec = jsBinOpPrecedence(op);
-                String lhs = formatDecompiledJsExpr(fields.get(1), prec, false);
-                String rhs = formatDecompiledJsExpr(fields.get(2), prec, true);
+                String lhs = formatDecompiledJsExpr(fields.get(1), params, prec, false);
+                String rhs = formatDecompiledJsExpr(fields.get(2), params, prec, true);
                 String combined = lhs + " " + jsBinOpSymbol(op) + " " + rhs;
                 boolean needParens = isRightChild ? prec <= parentPrec : prec < parentPrec;
                 yield needParens ? "(" + combined + ")" : combined;
@@ -977,11 +1020,15 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
     }
 
     @SuppressWarnings("unchecked")
-    private static String datumToJsSource(String run1Result) {
+    private static String datumToJsSource(String run1Result, List<String> params) {
         // run1Result has shape `((<JsExpr>))`
         List<Object> outer = (List<Object>) new SexpParser(run1Result).parse();
         List<Object> firstAnswer = (List<Object>) outer.get(0);
-        return formatDecompiledJsExpr(firstAnswer.get(0), 0, false);
+        return formatDecompiledJsExpr(firstAnswer.get(0), params, 0, false);
+    }
+
+    private static String datumToJsSource(String run1Result) {
+        return datumToJsSource(run1Result, List.of("x", "y"));
     }
 
     private static String csvToRustVecInit(String csv) {
@@ -1005,13 +1052,12 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
                                         "JsExpr::Binary(BinOp::BitOr, JsExpr::Binary(BinOp::BitAnd, JsExpr::Param(0), JsExpr::Int(255)), JsExpr::Binary(BinOp::Shl, JsExpr::Param(1), JsExpr::Int(8)))"},
         };
 
-        String compilerBase = emitBase + "\n" + JS_AOT_COMPILER_AND_DECOMPILER + "\n";
         for (String[] tc : cases) {
             String jsSrc = tc[0];
             String rustAst = tc[1];
 
             // 1. Compile real JS expression through native rustc-compiled Bun AOT compiler
-            // (unmodified emit/{mod,layout,functions,output}.rs + ir/{sections,body,body_decode,ids}.rs).
+            // (14 unmodified upstream files: lower/operator.rs + ir/finish.rs + ir/body*.rs + emit/*.rs).
             String oracleOut = runOracle("compile-js", jsSrc);
             String[] p = oracleOut.split(" ");
             assertEquals("OK", p[0]);
@@ -1020,10 +1066,11 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
             String oracleFn = formatWordsAsSchemeArray(p[3]);
             String oracleCode = formatWordsAsSchemeArray(p[4]);
 
-            // 2. Compile exact same JS AST through our miniKanren Rust interpreter and assert
+            // 2. Compile exact same JS AST through our miniKanren Rust interpreter executing
+            // UNMODIFIED upstream lower/operator.rs + emit/mod.rs + emit/layout.rs and assert
             // bit-for-bit equality of size_in_bytes, 66-word Header, 28-word Function record, and Code bytecode!
             evaluate("(tuple " + oracleSize + " " + oracleHeader + " " + oracleFn + " " + oracleCode + ")",
-                            compilerBase + "fn main() -> (u32, Vec<u32>, Vec<u32>, Vec<u32>) { compile_bun_aot_expr(" + rustAst + ", 2) }");
+                            compilerBase + "fn main() -> (u32, Vec<u32>, Vec<u32>, Vec<u32>) { compile_via_bun_aot(" + rustAst + ", 2) }");
 
             // 3. Validate the emitted Code bytecode stream with unmodified upstream Body::check_stream().
             String valueCount = p[3].split(",")[3];
@@ -1040,9 +1087,9 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
         assertEquals("OK", p[0]);
         String targetTuple = "(tuple " + p[1] + " " + formatWordsAsSchemeArray(p[2]) + " " + formatWordsAsSchemeArray(p[3]) + " " + formatWordsAsSchemeArray(p[4]) + ")";
 
-        // Run the LITERAL forward Bun AOT compiler BACKWARD in miniKanren with 5 simultaneous logic holes
-        // (outer BinOp, inner BinOp, param index, constant 1, constant 2) given ONLY the rustc-compiled binary image!
-        String compilerBase = emitBase + "\n" + JS_AOT_COMPILER_AND_DECOMPILER + "\n";
+        // Run UNMODIFIED upstream Bun `lower/operator.rs` (`emit_binary` + `emit_comparison`) +
+        // `emit/layout.rs` (`plan_sections` + `Header::new`) BACKWARD in miniKanren with 5 simultaneous
+        // logic holes (outer BinOp, inner BinOp, param index, constant 1, constant 2)!
         String recovered = inferDatum.execute(compilerBase + """
                         fn main() -> (u32, Vec<u32>, Vec<u32>, Vec<u32>) {
                             match _ {
@@ -1052,13 +1099,13 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
                                         JsExpr::Binary(op2, JsExpr::Param(param_idx), JsExpr::Int(c1)),
                                         JsExpr::Int(c2),
                                     );
-                                    compile_bun_aot_expr(ast, 2)
+                                    compile_via_bun_aot(ast, 2)
                                 }
                             }
                         }
                         """, targetTuple).toString();
         assertTrue("must recover Mul, Add, Param(0), 7, 3 from compiled bytecode: " + recovered,
-                        recovered.contains("(variant BinOp Mul () 2)") && recovered.contains("(variant BinOp Add () 0)") && recovered.contains(" 0 7 3)"));
+                        recovered.contains("(variant BinOp Mul ()") && recovered.contains("(variant BinOp Add ()") && recovered.contains(" 0 7 3)"));
     }
 
     @Test
@@ -1074,8 +1121,11 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
                         {"((x - 1) * (y + 4)) >> 2", "(x - 1) * (y + 4) >> 2"},
         };
 
-        // Step 1: Compile all 8 real JS programs in parallel with the native rustc-compiled Bun AOT compiler.
-        List<String> compiledList = IntStream.range(0, programs.length).parallel().mapToObj(i -> runOracleUnchecked("compile-js", programs[i][0])).toList();
+        // Step 1: Compile all 8 real JS programs with the native rustc-compiled Bun AOT compiler.
+        List<String> compiledList = new ArrayList<>(programs.length);
+        for (String[] prog : programs) {
+            compiledList.add(runOracle("compile-js", prog[0]));
+        }
 
         // Build per-image decompile tasks containing ONLY the raw rustc-compiled (size, header, fn, code) words
         // — ZERO AST shape hints!
@@ -1090,7 +1140,6 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
         }
 
         // Step 2: Run self-verifying Bun AOT decompilation in miniKanren with adaptive multicore ParallelKanren.
-        String compilerBase = emitBase + "\n" + JS_AOT_COMPILER_AND_DECOMPILER + "\n";
         String setup = rustProgram + "\n" + "(define bun-compiler-base " + escapeSchemeString(compilerBase) + ")\n" +
                         "(define (decompile-bun-image main-fn)\n" +
                         "  (run 1 (ast) (rust-eval (rust-parse (string-append bun-compiler-base \"\\n\" main-fn)) '() ast)))\n";
@@ -1120,8 +1169,154 @@ public class RustMiniKanrenBunOracleDecompileTest extends RustMiniKanrenFixture 
                 assertEquals("decompiled JS source mismatch for program #" + i, programs[i][1], jsRecovered);
             }
 
-            List<String> recompiledList = IntStream.range(0, programs.length).parallel().mapToObj(i -> runOracleUnchecked("compile-js", decompiledSources.get(i))).toList();
+            List<String> recompiledList = new ArrayList<>(programs.length);
+            for (String src : decompiledSources) {
+                recompiledList.add(runOracle("compile-js", src));
+            }
             assertEquals(compiledList, recompiledList);
+        }
+    }
+
+    @Test
+    public void upstreamOperatorPrecedenceAndParenthesesExecuteForwardAndBackward() throws Exception {
+        // Forward check of unmodified upstream `src/aot/lower/operator.rs::needs_parentheses(outer, inner, is_left_operand)`:
+        // `(x + y) * z` needs parens (true), `x * y + z` does not (false),
+        // `x - (y - z)` (right operand) needs parens (true), `(x - y) - z` (left operand) does not (false).
+        evaluate("(tuple #t #f #t #f)", compilerBase + """
+                        fn main() -> (bool, bool, bool, bool) {
+                            (
+                                needs_parentheses(BinOp::Mul, BinOp::Add, true),
+                                needs_parentheses(BinOp::Add, BinOp::Mul, true),
+                                needs_parentheses(BinOp::Sub, BinOp::Sub, false),
+                                needs_parentheses(BinOp::Sub, BinOp::Sub, true),
+                            )
+                        }
+                        """);
+
+        // Backward check: infer all binary operators with precedence 11 (Mul, Div, Rem) directly from
+        // unmodified upstream `src/aot/lower/operator.rs::get_precedence`!
+        String prec11 = inferAll.execute(compilerBase + "fn main() -> u8 { get_precedence(_) }", 11).toString();
+        assertTrue("must infer Mul, Div, Rem: " + prec11,
+                        prec11.contains("(variant BinOp Mul ()") && prec11.contains("(variant BinOp Div ()") && prec11.contains("(variant BinOp Rem ()"));
+    }
+
+    @Test
+    public void compileRealJsFileToBinaryDecompileAcrossCoresAndRoundTripBitForBit() throws Exception {
+        String sampleJs;
+        try (InputStream in = RustMiniKanrenBunOracleDecompileTest.class.getResourceAsStream("/rust-minikanren/sample-program.js")) {
+            assertNotNull("/rust-minikanren/sample-program.js", in);
+            sampleJs = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        Path tmpDir = Files.createTempDirectory("bun_aot_e2e_");
+        try {
+            Path origJs = tmpDir.resolve("sample-program.js");
+            Path origBin = tmpDir.resolve("program.bunaot");
+            Path decompiledJs = tmpDir.resolve("decompiled.js");
+            Path recompiledBin = tmpDir.resolve("recompiled.bunaot");
+            Files.writeString(origJs, sampleJs, StandardCharsets.UTF_8);
+
+            // Step 1: Compile the real 5-function JS module to a 31-section .bunaot binary file on disk.
+            String compileOut = runOracle("compile-file", origJs.toString(), origBin.toString());
+            assertTrue("compile-file must succeed: " + compileOut, compileOut.startsWith("OK "));
+            String inspectOut = runOracle("inspect-bin", origBin.toString());
+            assertTrue("inspect-bin must validate all 5 functions: " + inspectOut,
+                            inspectOut.contains("functions=5") && inspectOut.contains("sig=mixHash:x,y") && inspectOut.contains("sig=isZeroNegated:n"));
+
+            // Step 2: Parse the raw .bunaot binary file directly (Header + Bytes + Strings + Functions + Code).
+            byte[] rawBytes = Files.readAllBytes(origBin);
+            ByteBuffer bb = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN);
+            int[] header = new int[66];
+            for (int i = 0; i < 66; i++) {
+                header[i] = bb.getInt(i * 4);
+            }
+            assertEquals(1112886853, header[0]);
+            assertEquals(rawBytes.length, header[3]);
+            int bytesOff = header[4];
+            int bytesCnt = header[5];
+            int strOff = header[6];
+            int strCnt = header[7];
+            int fnOff = header[4 + 22 * 2];
+            int fnCnt = header[4 + 22 * 2 + 1];
+            int codeOff = header[4 + 23 * 2];
+            int codeCnt = header[4 + 23 * 2 + 1];
+            assertEquals(5, fnCnt);
+
+            int[] strOffsets = new int[strCnt];
+            for (int i = 0; i < strCnt; i++) {
+                strOffsets[i] = bb.getInt(strOff + i * 4);
+            }
+            int[] allFnWords = new int[fnCnt * 28];
+            for (int i = 0; i < allFnWords.length; i++) {
+                allFnWords[i] = bb.getInt(fnOff + i * 4);
+            }
+            long[] allCodeWords = new long[codeCnt];
+            for (int i = 0; i < codeCnt; i++) {
+                allCodeWords[i] = Integer.toUnsignedLong(bb.getInt(codeOff + i * 4));
+            }
+
+            // Step 3: Decompile all 5 functions in parallel across CPU cores via miniKanren (rust.scm),
+            // self-verifying each function's Code stream against the forward Bun AOT bytecode emitter!
+            List<String> fnNames = new ArrayList<>(fnCnt);
+            List<List<String>> fnParams = new ArrayList<>(fnCnt);
+            List<String> tasks = new ArrayList<>(fnCnt);
+            for (int f = 0; f < fnCnt; f++) {
+                int cFirst = allFnWords[f * 28];
+                int cCount = allFnWords[f * 28 + 1];
+                int strId = allFnWords[f * 28 + 4];
+                int sStart = strOffsets[strId];
+                int sEnd = (strId + 1 < strCnt) ? strOffsets[strId + 1] : bytesCnt;
+                String sig = new String(rawBytes, bytesOff + sStart, sEnd - sStart, StandardCharsets.UTF_8);
+                String[] parts = sig.split(":", 2);
+                fnNames.add(parts[0]);
+                fnParams.add(parts[1].isEmpty() ? List.of() : List.of(parts[1].split(",")));
+
+                StringBuilder vecInit = new StringBuilder("let mut v = Vec::new(); ");
+                for (int k = 0; k < cCount; k++) {
+                    vecInit.append("v.push(").append(allCodeWords[cFirst + k]).append("); ");
+                }
+                vecInit.append("v");
+                tasks.add("fn main() -> JsExpr { let code = { " + vecInit + " }; " +
+                                "let param_count = code[2]; let local_count = code[3]; " +
+                                "let mut pos = (4 + param_count) as usize; " +
+                                "let mut ops = Vec::new(); let mut arg1s = Vec::new(); let mut arg2s = Vec::new(); " +
+                                "let mut vi = 0; while vi < local_count { let op = code[pos]; ops.push(op); arg1s.push(code[pos + 2]); " +
+                                "if opcode_arity(op) == 2 { arg2s.push(code[pos + 3]); pos += 4; } else { arg2s.push(0); pos += 3; } vi += 1; } " +
+                                "let ast = lift_value(code[pos + 3], param_count, &ops, &arg1s, &arg2s); " +
+                                "let (_, _, _, recode) = compile_via_bun_aot(ast, param_count); assert_eq!(recode, code); ast }");
+            }
+
+            String setup = rustProgram + "\n" + "(define bun-compiler-base " + escapeSchemeString(compilerBase) + ")\n" +
+                            "(define (decompile-fn main-fn)\n" +
+                            "  (run 1 (ast) (rust-eval (rust-parse (string-append bun-compiler-base \"\\n\" main-fn)) '() ast)))\n";
+            int maxWorkers = Math.min(4, Runtime.getRuntime().availableProcessors());
+            StringBuilder emittedJs = new StringBuilder();
+            try (ParallelKanren pool = ParallelKanren.createLazy(setup, "decompile-fn", maxWorkers)) {
+                ParallelKanren.OrderedResult res = pool.mapOrdered(tasks, 2);
+                assertEquals(maxWorkers, res.workersUsed());
+                assertEquals(fnCnt, res.results().size());
+                for (int f = 0; f < fnCnt; f++) {
+                    String exprJs = datumToJsSource(res.results().get(f), fnParams.get(f));
+                    emittedJs.append("export function ").append(fnNames.get(f)).append("(").append(String.join(", ", fnParams.get(f))).append(") {\n  return ").append(exprJs).append(";\n}\n");
+                }
+            }
+
+            // Step 4: Write decompiled JS to disk, re-compile to .bunaot, and assert BIT-FOR-BIT binary equality!
+            Files.writeString(decompiledJs, emittedJs.toString(), StandardCharsets.UTF_8);
+            String recompileOut = runOracle("compile-file", decompiledJs.toString(), recompiledBin.toString());
+            assertEquals(compileOut, recompileOut);
+            assertArrayEquals("recompiled .bunaot binary must be bit-for-bit identical to original",
+                            rawBytes, Files.readAllBytes(recompiledBin));
+        } finally {
+            try (var walk = Files.walk(tmpDir)) {
+                walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> {
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (IOException ignored) {
+                        // Best-effort temp cleanup.
+                    }
+                });
+            }
         }
     }
 }

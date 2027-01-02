@@ -36,12 +36,14 @@ _BUN_FILES = [
     "src/aot/ir/body.rs",
     "src/aot/ir/body_decode.rs",
     "src/aot/ir/body_walk.rs",
+    "src/aot/ir/finish.rs",
     "src/aot/ir/ids.rs",
     "src/aot/ir/name_class.rs",
     "src/aot/ir/property_keys.rs",
     "src/aot/ir/sections.rs",
     "src/aot/ir/wtf8.rs",
     "src/aot/lib.rs",
+    "src/aot/lower/operator.rs",
     "src/aot/module_keys.rs",
 ]
 

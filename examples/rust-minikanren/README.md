@@ -127,12 +127,17 @@ whose Rust behavior is a panic.
 Executing the full compiler requires crate and module loading, a Rust type
 and memory model, and the JavaScriptCore backend.
 
-Run the demonstrations and the checked-in Rust source file with the Scheme launcher:
+Run the demonstrations, the checked-in Rust source file, and the standalone
+Bun AOT `.bunaot` binary decompiler CLI with the Scheme launcher:
 
 ```sh
-bazel build //:scheme
+bazel build //:scheme //tests:bun_aot_oracle
 bazel-bin/scheme examples/rust-minikanren/rust.scm
 bazel-bin/scheme examples/rust-minikanren/rust.scm examples/rust-minikanren/source-demo.rs
+
+# End-to-end compile a real JS module -> .bunaot binary -> decompile back to runnable JS:
+bazel-bin/tests/bun-aot-oracle/bun_aot_oracle compile-file examples/rust-minikanren/sample-program.js /tmp/program.bunaot
+bazel-bin/scheme examples/rust-minikanren/decompile-bun-aot.scm /tmp/program.bunaot > /tmp/decompiled.js
 ```
 
 The Scheme entry point for source held in a string is `(rust-run-source source)`.

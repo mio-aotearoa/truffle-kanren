@@ -37,6 +37,13 @@ genrule(
     cmd = "cp $< $@",
 )
 
+genrule(
+    name = "rust_minikanren_sample_js",
+    srcs = ["//:examples/rust-minikanren/sample-program.js"],
+    outs = ["rust-minikanren/sample-program.js"],
+    cmd = "cp $< $@",
+)
+
 _BUN_UPSTREAM_FILES = [
     "src/aot/compile.rs",
     "src/aot/emit/functions.rs",
@@ -47,12 +54,14 @@ _BUN_UPSTREAM_FILES = [
     "src/aot/ir/body.rs",
     "src/aot/ir/body_decode.rs",
     "src/aot/ir/body_walk.rs",
+    "src/aot/ir/finish.rs",
     "src/aot/ir/ids.rs",
     "src/aot/ir/name_class.rs",
     "src/aot/ir/property_keys.rs",
     "src/aot/ir/sections.rs",
     "src/aot/ir/wtf8.rs",
     "src/aot/lib.rs",
+    "src/aot/lower/operator.rs",
     "src/aot/module_keys.rs",
 ]
 
@@ -74,10 +83,14 @@ genrule(
         "bun-aot-oracle/emit_stubs/external_bodies.rs",
         "bun-aot-oracle/emit_stubs/positions.rs",
         "bun-aot-oracle/emit_stubs/tables.rs",
+        "bun-aot-oracle/lower_stubs/concatenation.rs",
+        "bun-aot-oracle/lower_stubs/delete.rs",
+        "bun-aot-oracle/lower_stubs/type_of.rs",
         "bun-aot-oracle/shims/bun_ast.rs",
         "bun-aot-oracle/shims/bun_paths.rs",
         "bun-aot-oracle/shims/bun_sema.rs",
         "bun-aot-oracle/shims/hashbrown.rs",
+        "bun-aot-oracle/shims/smallvec.rs",
         "@bun_src//:src/aot/emit/functions.rs",
         "@bun_src//:src/aot/emit/layout.rs",
         "@bun_src//:src/aot/emit/mod.rs",
@@ -85,10 +98,12 @@ genrule(
         "@bun_src//:src/aot/ir/body.rs",
         "@bun_src//:src/aot/ir/body_decode.rs",
         "@bun_src//:src/aot/ir/body_walk.rs",
+        "@bun_src//:src/aot/ir/finish.rs",
         "@bun_src//:src/aot/ir/ids.rs",
         "@bun_src//:src/aot/ir/name_class.rs",
         "@bun_src//:src/aot/ir/property_keys.rs",
         "@bun_src//:src/aot/ir/sections.rs",
+        "@bun_src//:src/aot/lower/operator.rs",
         "@bun_src//:src/aot/module_keys.rs",
     ],
     outs = ["bun-aot-oracle/bun_aot_oracle"],
@@ -98,13 +113,14 @@ genrule(
         RUSTC=$(execpath @rustc_tool//:rustc)
         WORK=$$(mktemp -d)
         trap 'rm -rf "$$WORK"' EXIT
-        mkdir -p "$$WORK/emit" "$$WORK/ir" "$$WORK/deps"
-        for c in bun_ast bun_paths bun_sema hashbrown; do
+        mkdir -p "$$WORK/emit" "$$WORK/ir" "$$WORK/lower/operator" "$$WORK/deps"
+        for c in bun_ast bun_paths bun_sema hashbrown smallvec; do
             case "$$c" in
                 bun_ast) SRC=$(location bun-aot-oracle/shims/bun_ast.rs) ;;
                 bun_paths) SRC=$(location bun-aot-oracle/shims/bun_paths.rs) ;;
                 bun_sema) SRC=$(location bun-aot-oracle/shims/bun_sema.rs) ;;
                 hashbrown) SRC=$(location bun-aot-oracle/shims/hashbrown.rs) ;;
+                smallvec) SRC=$(location bun-aot-oracle/shims/smallvec.rs) ;;
             esac
             "$$RUSTC" --edition=2024 --crate-type=rlib --crate-name="$$c" -O "$$SRC" -o "$$WORK/deps/lib$$c.rlib"
         done
@@ -112,6 +128,9 @@ genrule(
         cp $(location bun-aot-oracle/emit_stubs/external_bodies.rs) "$$WORK/emit/external_bodies.rs"
         cp $(location bun-aot-oracle/emit_stubs/positions.rs) "$$WORK/emit/positions.rs"
         cp $(location bun-aot-oracle/emit_stubs/tables.rs) "$$WORK/emit/tables.rs"
+        cp $(location bun-aot-oracle/lower_stubs/concatenation.rs) "$$WORK/lower/operator/concatenation.rs"
+        cp $(location bun-aot-oracle/lower_stubs/delete.rs) "$$WORK/lower/operator/delete.rs"
+        cp $(location bun-aot-oracle/lower_stubs/type_of.rs) "$$WORK/lower/operator/type_of.rs"
         cp $(location @bun_src//:src/aot/emit/functions.rs) "$$WORK/emit/functions.rs"
         cp $(location @bun_src//:src/aot/emit/mod.rs) "$$WORK/emit/mod.rs"
         cp $(location @bun_src//:src/aot/emit/layout.rs) "$$WORK/emit/layout.rs"
@@ -119,16 +138,19 @@ genrule(
         cp $(location @bun_src//:src/aot/ir/body.rs) "$$WORK/ir/body.rs"
         cp $(location @bun_src//:src/aot/ir/body_decode.rs) "$$WORK/ir/body_decode.rs"
         cp $(location @bun_src//:src/aot/ir/body_walk.rs) "$$WORK/ir/body_walk.rs"
+        cp $(location @bun_src//:src/aot/ir/finish.rs) "$$WORK/ir/finish.rs"
         cp $(location @bun_src//:src/aot/ir/ids.rs) "$$WORK/ir/ids.rs"
         cp $(location @bun_src//:src/aot/ir/sections.rs) "$$WORK/ir/sections.rs"
         cp $(location @bun_src//:src/aot/ir/name_class.rs) "$$WORK/ir/name_class.rs"
         cp $(location @bun_src//:src/aot/ir/property_keys.rs) "$$WORK/ir/property_keys.rs"
+        cp $(location @bun_src//:src/aot/lower/operator.rs) "$$WORK/lower/operator.rs"
         cp $(location @bun_src//:src/aot/module_keys.rs) "$$WORK/module_keys.rs"
         "$$RUSTC" --edition=2024 --cfg 'feature="ir_text"' -O "$$WORK/main.rs" \
             --extern bun_ast="$$WORK/deps/libbun_ast.rlib" \
             --extern bun_paths="$$WORK/deps/libbun_paths.rlib" \
             --extern bun_sema="$$WORK/deps/libbun_sema.rlib" \
             --extern hashbrown="$$WORK/deps/libhashbrown.rlib" \
+            --extern smallvec="$$WORK/deps/libsmallvec.rlib" \
             -o $@
     """,
 )
@@ -288,6 +310,7 @@ unit_tests(
         "RustMiniKanrenAotTest": [":rust_minikanren_fixture"],
         "RustMiniKanrenBunOracleDecompileTest": [
             ":rust_minikanren_fixture",
+            ":rust_minikanren_sample_js",
             ":bun_upstream_fixture",
             ":bun_aot_oracle",
         ],

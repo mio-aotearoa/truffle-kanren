@@ -16,6 +16,7 @@ exports_files([
     "examples/c-minikanren/c.scm",
     "examples/c-minikanren/linux-mini-kernel.c",
     "examples/rust-minikanren/rust.scm",
+    "examples/rust-minikanren/sample-program.js",
     "flake.lock",
     "flake.nix",
     "maven_install.json",

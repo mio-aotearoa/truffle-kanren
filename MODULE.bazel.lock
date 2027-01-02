@@ -278,7 +278,7 @@
   "moduleExtensions": {
     "//bazel:flake_sources.bzl%flake_sources": {
       "general": {
-        "bzlTransitiveDigest": "xTZFm3ndif5141rOhBp1t7ZUvcPdewOmw5r5K51/N7A=",
+        "bzlTransitiveDigest": "+rwX/lAPdl9k2VrT8bUWLma7/PwisIzxpt3P1H6T3d0=",
         "usagesDigest": "++v47F2U4USfUWZFa+QsYLh0Fu4itAujOnbNelId+9U=",
         "recordedInputs": [],
         "generatedRepoSpecs": {
@@ -323,12 +323,14 @@
                 "src/aot/ir/body.rs",
                 "src/aot/ir/body_decode.rs",
                 "src/aot/ir/body_walk.rs",
+                "src/aot/ir/finish.rs",
                 "src/aot/ir/ids.rs",
                 "src/aot/ir/name_class.rs",
                 "src/aot/ir/property_keys.rs",
                 "src/aot/ir/sections.rs",
                 "src/aot/ir/wtf8.rs",
                 "src/aot/lib.rs",
+                "src/aot/lower/operator.rs",
                 "src/aot/module_keys.rs"
               ],
               "lock_file": "@@//:flake.lock",
