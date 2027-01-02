@@ -75,6 +75,24 @@ _flake_source_repo = repository_rule(
     environ = ["LINUX_SRC", "BUN_SRC"],
 )
 
+def _rustc_tool_impl(rctx):
+    rustc = rctx.os.environ.get("RUSTC", "")
+    if not rustc:
+        found = rctx.which("rustc")
+        rustc = str(found) if found else "rustc"
+    linker = rctx.os.environ.get("RUSTC_LINKER", "")
+    if linker:
+        body = '#!/bin/sh\nexec "{}" -C linker="{}" "$@"\n'.format(rustc, linker)
+    else:
+        body = '#!/bin/sh\nexec "{}" "$@"\n'.format(rustc)
+    rctx.file("rustc", body, executable = True)
+    rctx.file("BUILD.bazel", 'exports_files(["rustc"], visibility = ["//visibility:public"])\n')
+
+_rustc_tool_repo = repository_rule(
+    implementation = _rustc_tool_impl,
+    environ = ["RUSTC", "RUSTC_LINKER", "PATH"],
+)
+
 def _flake_sources_impl(_mctx):
     _flake_source_repo(
         name = "linux_src",
@@ -90,5 +108,6 @@ def _flake_sources_impl(_mctx):
         lock_file = Label("//:flake.lock"),
         node = "bun",
     )
+    _rustc_tool_repo(name = "rustc_tool")
 
 flake_sources = module_extension(implementation = _flake_sources_impl)

@@ -278,7 +278,7 @@
   "moduleExtensions": {
     "//bazel:flake_sources.bzl%flake_sources": {
       "general": {
-        "bzlTransitiveDigest": "PXucd60fITirOSLSl0TqwCXTr2tKwPhVTZOZkzdSJ4s=",
+        "bzlTransitiveDigest": "SueOYR5Zeqc6V3XvUVOee7Q/L3vXQSKZvpeXFfTW+28=",
         "usagesDigest": "++v47F2U4USfUWZFa+QsYLh0Fu4itAujOnbNelId+9U=",
         "recordedInputs": [],
         "generatedRepoSpecs": {
@@ -329,6 +329,10 @@
               "lock_file": "@@//:flake.lock",
               "node": "bun"
             }
+          },
+          "rustc_tool": {
+            "repoRuleId": "@@//bazel:flake_sources.bzl%_rustc_tool_repo",
+            "attributes": {}
           }
         }
       }

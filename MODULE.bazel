@@ -123,7 +123,7 @@ http_archive(
     urls = ["https://github.com/ashinn/chibi-scheme/archive/0.12.tar.gz"],
 )
 
-# --- Upstream Linux v6.12 and Bun sources (pinned in flake.lock, never duplicated in git) ------
+# --- Upstream Linux v7.4, Bun sources, and rustc (pinned in flake.lock, never duplicated in git) -
 
 flake_sources = use_extension("//bazel:flake_sources.bzl", "flake_sources")
-use_repo(flake_sources, "bun_src", "linux_src")
+use_repo(flake_sources, "bun_src", "linux_src", "rustc_tool")

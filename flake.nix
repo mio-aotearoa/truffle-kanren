@@ -76,6 +76,8 @@
           export CONCURRENT_KANREN_SRC="${concurrent-kanren}"
           export LINUX_SRC="${linux}"
           export BUN_SRC="${bun}"
+          export RUSTC="${pkgs.rustc}/bin/rustc"
+          export RUSTC_LINKER="${pkgs.stdenv.cc}/bin/cc"
         '';
       in {
         # `nix build .#scheme`, `nix run .#scheme -- file.scm`, `nix profile install .#scheme`

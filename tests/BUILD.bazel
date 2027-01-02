@@ -83,9 +83,10 @@ genrule(
         "@bun_src//:src/aot/module_keys.rs",
     ],
     outs = ["bun-aot-oracle/bun_aot_oracle"],
+    tools = ["@rustc_tool//:rustc"],
     cmd = """
         set -euo pipefail
-        RUSTC=$$(command -v rustc || echo /run/current-system/sw/bin/rustc)
+        RUSTC=$(execpath @rustc_tool//:rustc)
         WORK=$$(mktemp -d)
         trap 'rm -rf "$$WORK"' EXIT
         mkdir -p "$$WORK/emit" "$$WORK/ir" "$$WORK/deps"
