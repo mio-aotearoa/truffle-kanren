@@ -17,6 +17,20 @@ exports_files(["polyglot/reachability-metadata.json"])
 
 # Put the example under the same resource prefix as the other JUnit fixtures.
 genrule(
+    name = "c_minikanren_fixture",
+    srcs = ["//:examples/c-minikanren/c.scm"],
+    outs = ["c-minikanren/c.scm"],
+    cmd = "cp $< $@",
+)
+
+genrule(
+    name = "linux_mini_kernel_fixture",
+    srcs = ["//:examples/c-minikanren/linux-mini-kernel.c"],
+    outs = ["c-minikanren/linux-mini-kernel.c"],
+    cmd = "cp $< $@",
+)
+
+genrule(
     name = "rust_minikanren_fixture",
     srcs = ["//:examples/rust-minikanren/rust.scm"],
     outs = ["rust-minikanren/rust.scm"],
@@ -128,6 +142,14 @@ unit_tests(
     },
     # The files that these read as resources.
     resources = {
+        "CMiniKanrenLinuxKernelTest": [
+            ":c_minikanren_fixture",
+            ":linux_mini_kernel_fixture",
+        ],
+        "CMiniKanrenTest": [
+            ":c_minikanren_fixture",
+            ":linux_mini_kernel_fixture",
+        ],
         "ParallelKanrenTest": [":rust_minikanren_fixture"],
         "PrimitiveRegistryTest": ["scheme/test/primitives.txt"],
         "RustMiniKanrenAotArrayTest": [":rust_minikanren_fixture"],
@@ -142,6 +164,8 @@ unit_tests(
         "SyntaxRulesTest": glob(["r7rs/**"]),
     },
     extra_srcs = {
+        "CMiniKanrenLinuxKernelTest": ["scheme/test/CMiniKanrenFixture.java"],
+        "CMiniKanrenTest": ["scheme/test/CMiniKanrenFixture.java"],
         "RustMiniKanrenAotArrayTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenAotTest": ["scheme/test/RustMiniKanrenFixture.java"],
         "RustMiniKanrenLayoutTest": ["scheme/test/RustMiniKanrenFixture.java"],
