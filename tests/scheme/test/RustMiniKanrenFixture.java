@@ -29,6 +29,7 @@ public abstract class RustMiniKanrenFixture {
     static Value branches;
     static Value inferAll;
     static Value inferDatum;
+    static Value inferDatumAll;
 
     @BeforeClass
     public static void loadExample() throws IOException {
@@ -55,12 +56,17 @@ public abstract class RustMiniKanrenFixture {
                           (lambda (source expected-datum-str)
                             (let ((expected (call-with-port (open-input-string expected-datum-str) read)))
                               (run 1 (input)
+                                (rust-eval (rust-parse source) (list (cons #t input)) expected))))
+                          (lambda (source expected-datum-str)
+                            (let ((expected (call-with-port (open-input-string expected-datum-str) read)))
+                              (run* (input)
                                 (rust-eval (rust-parse source) (list (cons #t input)) expected)))))
                         """, "rust.scm").buildLiteral());
         query = queries.getArrayElement(0);
         branches = queries.getArrayElement(1);
         inferAll = queries.getArrayElement(2);
         inferDatum = queries.getArrayElement(3);
+        inferDatumAll = queries.getArrayElement(4);
     }
 
     @AfterClass

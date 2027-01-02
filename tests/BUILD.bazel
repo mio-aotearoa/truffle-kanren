@@ -37,18 +37,29 @@ genrule(
     cmd = "cp $< $@",
 )
 
+_BUN_UPSTREAM_FILES = [
+    "src/aot/compile.rs",
+    "src/aot/emit/layout.rs",
+    "src/aot/emit/mod.rs",
+    "src/aot/emit/output.rs",
+    "src/aot/emit/positions.rs",
+    "src/aot/ir/name_class.rs",
+    "src/aot/ir/property_keys.rs",
+    "src/aot/ir/sections.rs",
+    "src/aot/ir/wtf8.rs",
+    "src/aot/lib.rs",
+    "src/aot/module_keys.rs",
+]
+
 genrule(
     name = "bun_upstream_fixture",
-    srcs = [
-        "@bun_src//:src/aot/emit/layout.rs",
-        "@bun_src//:src/aot/emit/mod.rs",
-    ],
-    outs = [
-        "rust-minikanren/upstream-bun/layout.rs",
-        "rust-minikanren/upstream-bun/mod.rs",
-    ],
-    cmd = "cp $(location @bun_src//:src/aot/emit/layout.rs) $(location rust-minikanren/upstream-bun/layout.rs) && " +
-          "cp $(location @bun_src//:src/aot/emit/mod.rs) $(location rust-minikanren/upstream-bun/mod.rs)",
+    srcs = ["@bun_src//:" + f for f in _BUN_UPSTREAM_FILES],
+    outs = ["rust-minikanren/upstream-bun/" + f.removeprefix("src/aot/") for f in _BUN_UPSTREAM_FILES],
+    cmd = " && ".join([
+        "mkdir -p $$(dirname $(location rust-minikanren/upstream-bun/" + f.removeprefix("src/aot/") + ")) && " +
+        "cp $(location @bun_src//:" + f + ") $(location rust-minikanren/upstream-bun/" + f.removeprefix("src/aot/") + ")"
+        for f in _BUN_UPSTREAM_FILES
+    ]),
 )
 
 _LINUX_UPSTREAM_FILES = [
@@ -62,6 +73,7 @@ _LINUX_UPSTREAM_FILES = [
     "include/linux/err.h",
     "include/linux/kdev_t.h",
     "include/uapi/linux/const.h",
+    "include/vdso/align.h",
     "include/vdso/const.h",
     "lib/hweight.c",
     "lib/math/gcd.c",

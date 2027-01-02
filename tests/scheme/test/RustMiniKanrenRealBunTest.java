@@ -94,6 +94,10 @@ public class RustMiniKanrenRealBunTest extends RustMiniKanrenFixture {
 
     private static String bunModRs;
     private static String bunLayoutRs;
+    private static String bunModuleKeysRs;
+    private static String bunNameClassRs;
+    private static String bunPropertyKeysRs;
+    private static String bunSectionsRs;
     private static String compactProgramBase;
     private static String full31ProgramBase;
 
@@ -107,8 +111,12 @@ public class RustMiniKanrenRealBunTest extends RustMiniKanrenFixture {
 
     @BeforeClass
     public static void loadUpstreamBun() throws IOException {
-        bunModRs = readUpstream("mod.rs");
-        bunLayoutRs = readUpstream("layout.rs");
+        bunModRs = readUpstream("emit/mod.rs");
+        bunLayoutRs = readUpstream("emit/layout.rs");
+        bunModuleKeysRs = readUpstream("module_keys.rs");
+        bunNameClassRs = readUpstream("ir/name_class.rs");
+        bunPropertyKeysRs = readUpstream("ir/property_keys.rs");
+        bunSectionsRs = readUpstream("ir/sections.rs");
         compactProgramBase = COMPACT_SCHEMA + "\n" + bunModRs + "\n" + bunLayoutRs + "\n";
         full31ProgramBase = FULL_31_SCHEMA + "\n" + bunModRs + "\n" + bunLayoutRs + "\n";
     }
@@ -207,5 +215,144 @@ public class RustMiniKanrenRealBunTest extends RustMiniKanrenFixture {
                             Header::new(&plan).size_in_bytes
                         }
                         """, 624).asInt());
+    }
+
+    @Test
+    public void moduleKeysForwardAndReverseLoaderSynthesis() {
+        String base = """
+                        enum Loader {
+                            Js, Jsx, Ts, Tsx, Css, File, Json, Jsonc, Json5, Toml, Yaml, Xml, Text, Wasm, Napi, Html
+                        }
+                        impl Loader {
+                            fn into(self) -> &'static str {
+                                match self {
+                                    Loader::Json => "json",
+                                    Loader::Ts => "ts",
+                                    _ => "other",
+                                }
+                            }
+                        }
+                        """ + "\n" + bunModuleKeysRs + "\n";
+
+        evaluate("#t", base + "fn main() -> bool { is_jsonc_file_name(b\"tsconfig.app.json\") }");
+        evaluate("#t", base + "fn main() -> bool { is_url_with_text(b\"data:text/js,1\") }");
+        evaluate("(array 97 46 106 115 111 110 63 106 115 111 110)",
+                        base + "fn main() -> Vec<u8> { path_of_form(b\"a.json\", Loader::Json) }");
+
+        // Reverse execution of real src/aot/module_keys.rs parses_text_as_data (via matches!):
+        // synthesizes all 7 Loader variants that Bun parses as data.
+        assertEquals("(((variant Loader Json () 6)) ((variant Loader Jsonc () 7))" + " ((variant Loader Json5 () 8)) ((variant Loader Toml () 9))" +
+                        " ((variant Loader Yaml () 10)) ((variant Loader Xml () 11))" + " ((variant Loader Text () 12)))",
+                        inferAll.execute(base + "fn main() -> bool { parses_text_as_data(_) }", true).toString());
+    }
+
+    @Test
+    public void irNameClassConstFnTablesAndClassifyName() {
+        String base = """
+                        enum NameClass { Ordinary, Index, CanonicalNumericString, Length, Proto }
+                        impl NameClass {
+                            const COUNT: usize = 5;
+                            const ALL: [NameClass; 5] = [
+                                NameClass::Ordinary, NameClass::Index, NameClass::CanonicalNumericString,
+                                NameClass::Length, NameClass::Proto,
+                            ];
+                            const fn words(self) -> &'static str {
+                                match self {
+                                    NameClass::Length => "length",
+                                    NameClass::Proto => "__proto__ prototype",
+                                    _ => "",
+                                }
+                            }
+                        }
+                        fn number_to_string(n: f64) -> &'static [u8] { b"" }
+                        """ + "\n" + bunNameClassRs + "\n";
+
+        evaluate("3", base + "fn main() -> usize { CLASSIFIED_WORD_COUNT }");
+        evaluate("9", base + "fn main() -> usize { MAX_WORD_LENGTH }");
+        evaluate("(variant NameClass Index () 1)", base + "fn main() -> NameClass { classify_name(b\"42\") }");
+        evaluate("(variant NameClass CanonicalNumericString () 2)",
+                        base + "fn main() -> NameClass { classify_name(b\"NaN\") }");
+        evaluate("(variant NameClass Length () 3)", base + "fn main() -> NameClass { classify_name(b\"length\") }");
+        evaluate("(variant NameClass Proto () 4)", base + "fn main() -> NameClass { classify_name(b\"__proto__\") }");
+        evaluate("(variant NameClass Ordinary () 0)", base + "fn main() -> NameClass { classify_name(b\"hello\") }");
+    }
+
+    @Test
+    public void irPropertyKeysForwardAndReverse() {
+        String base = """
+                        enum PropertyKeyKind {
+                            Text, EnginePrivateName, ModulePrivateName, PrivateName, WellKnownSymbol, CreatedSymbol
+                        }
+                        enum WellKnownSymbol { Iterator, ToStringTag }
+                        struct PropertyKey {
+                            kind: PropertyKeyKind,
+                            text: Option<u32>,
+                            owner: Option<u32>,
+                            symbol: Option<WellKnownSymbol>,
+                            module: Option<u32>,
+                            call_number: Option<u32>,
+                        }
+                        impl PropertyKey {
+                            fn default() -> PropertyKey {
+                                PropertyKey {
+                                    kind: PropertyKeyKind::Text,
+                                    text: None,
+                                    owner: None,
+                                    symbol: None,
+                                    module: None,
+                                    call_number: None,
+                                }
+                            }
+                        }
+                        """ + "\n" + bunPropertyKeysRs + "\n";
+
+        evaluate("(variant Option Some (7))",
+                        base + "fn main() -> Option<u32> { PropertyKey::from_text(7).string_name() }");
+        evaluate("(variant Option None ())",
+                        base + "fn main() -> Option<u32> { PropertyKey::from_well_known_symbol(WellKnownSymbol::Iterator).string_name() }");
+
+        // Reverse: synthesize every PropertyKeyKind whose string_name() returns None even when text is Some(7).
+        assertEquals("(((variant PropertyKeyKind WellKnownSymbol () 4)) ((variant PropertyKeyKind CreatedSymbol () 5)))",
+                        inferDatumAll.execute(base + """
+                                        fn main() -> Option<u32> {
+                                            let k = PropertyKey { kind: _, text: Some(7), ..PropertyKey::default() };
+                                            k.string_name()
+                                        }
+                                        """, "(variant Option None ())").toString());
+    }
+
+    @Test
+    public void irSectionsMutableSectionWriter() {
+        String base = """
+                        enum ProgramList { Bytes, Strings, Functions }
+                        impl ProgramList {
+                            const COUNT: usize = 3;
+                            fn element_size(self) -> usize {
+                                match self {
+                                    ProgramList::Bytes => 1,
+                                    ProgramList::Strings => 8,
+                                    ProgramList::Functions => 16,
+                                }
+                            }
+                        }
+                        """ + "\n" + bunSectionsRs + "\n";
+
+        evaluate("(tuple (record WireSpan ((first . 2) (count . 1)))" + " (record WireSpan ((first . 10) (count . 4))) 4 3)",
+                        base + """
+                                        fn main() -> (WireSpan, WireSpan, u64, u32) {
+                                            let mut w = SectionWriter::new([10, 2, 0]);
+                                            let s1 = w.push_records(ProgramList::Strings, &[100, 200], 1);
+                                            let s2 = w.push_bytes(b"bun!");
+                                            (s1, s2, w.count_of(ProgramList::Bytes), w.next_index(ProgramList::Strings))
+                                        }
+                                        """);
+    }
+
+    @Test
+    public void parsesUnmodifiedCoreCompilerFilesVerbatim() throws IOException {
+        for (String file : new String[]{"lib.rs", "compile.rs", "emit/output.rs", "emit/positions.rs", "ir/wtf8.rs"}) {
+            String src = readUpstream(file) + "\nfn main() -> i32 { 1 }\n";
+            evaluate("1", src);
+        }
     }
 }

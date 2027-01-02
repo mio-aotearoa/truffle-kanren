@@ -278,7 +278,7 @@
   "moduleExtensions": {
     "//bazel:flake_sources.bzl%flake_sources": {
       "general": {
-        "bzlTransitiveDigest": "k/vqkr7ffbqiie3yJGeFbduq8ik7wWhrC2c9FD1V2IU=",
+        "bzlTransitiveDigest": "PXucd60fITirOSLSl0TqwCXTr2tKwPhVTZOZkzdSJ4s=",
         "usagesDigest": "++v47F2U4USfUWZFa+QsYLh0Fu4itAujOnbNelId+9U=",
         "recordedInputs": [],
         "generatedRepoSpecs": {
@@ -297,6 +297,7 @@
                 "include/linux/err.h",
                 "include/linux/kdev_t.h",
                 "include/uapi/linux/const.h",
+                "include/vdso/align.h",
                 "include/vdso/const.h",
                 "lib/hweight.c",
                 "lib/math/gcd.c",
@@ -313,8 +314,17 @@
             "attributes": {
               "env_var": "BUN_SRC",
               "files": [
+                "src/aot/compile.rs",
                 "src/aot/emit/layout.rs",
-                "src/aot/emit/mod.rs"
+                "src/aot/emit/mod.rs",
+                "src/aot/emit/output.rs",
+                "src/aot/emit/positions.rs",
+                "src/aot/ir/name_class.rs",
+                "src/aot/ir/property_keys.rs",
+                "src/aot/ir/sections.rs",
+                "src/aot/ir/wtf8.rs",
+                "src/aot/lib.rs",
+                "src/aot/module_keys.rs"
               ],
               "lock_file": "@@//:flake.lock",
               "node": "bun"

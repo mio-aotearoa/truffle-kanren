@@ -70,16 +70,16 @@
     "linux": {
       "flake": false,
       "locked": {
-        "lastModified": 1731881708,
-        "narHash": "sha256-49t94CaLdkxrmxG9Wie+p1wk6VNhraawR0vOjoFR3bY=",
+        "lastModified": 1797799096,
+        "narHash": "sha256-rtoKXWwzS0pGB7WWTVugHdR+Jg78olI8S15EK4oiJdA=",
         "owner": "torvalds",
         "repo": "linux",
-        "rev": "adc218676eef25575469234709c2d87185ca223a",
+        "rev": "87b69755cfd30f028f8f8822a7f1ea88036f7d88",
         "type": "github"
       },
       "original": {
         "owner": "torvalds",
-        "ref": "v6.12",
+        "ref": "v7.4",
         "repo": "linux",
         "type": "github"
       }

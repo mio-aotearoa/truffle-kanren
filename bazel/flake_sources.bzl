@@ -17,6 +17,7 @@ _LINUX_FILES = [
     "include/linux/err.h",
     "include/linux/kdev_t.h",
     "include/uapi/linux/const.h",
+    "include/vdso/align.h",
     "include/vdso/const.h",
     "lib/hweight.c",
     "lib/math/gcd.c",
@@ -26,8 +27,17 @@ _LINUX_FILES = [
 ]
 
 _BUN_FILES = [
+    "src/aot/compile.rs",
     "src/aot/emit/layout.rs",
     "src/aot/emit/mod.rs",
+    "src/aot/emit/output.rs",
+    "src/aot/emit/positions.rs",
+    "src/aot/ir/name_class.rs",
+    "src/aot/ir/property_keys.rs",
+    "src/aot/ir/sections.rs",
+    "src/aot/ir/wtf8.rs",
+    "src/aot/lib.rs",
+    "src/aot/module_keys.rs",
 ]
 
 def _flake_source_impl(rctx):

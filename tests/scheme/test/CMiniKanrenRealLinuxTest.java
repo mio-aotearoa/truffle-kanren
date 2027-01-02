@@ -11,7 +11,7 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 
 /**
- * Parses and executes unmodified upstream Linux kernel v6.12 C sources and headers through
+ * Parses and executes unmodified upstream Linux kernel v7.4 C sources and headers through
  * {@code c.scm} both forward and in reverse.
  */
 public class CMiniKanrenRealLinuxTest extends CMiniKanrenFixture {
@@ -27,6 +27,7 @@ public class CMiniKanrenRealLinuxTest extends CMiniKanrenFixture {
                     "linux/err.h",
                     "linux/kdev_t.h",
                     "uapi/linux/const.h",
+                    "vdso/align.h",
                     "vdso/const.h",
     };
 
@@ -137,6 +138,13 @@ public class CMiniKanrenRealLinuxTest extends CMiniKanrenFixture {
         assertEquals("((6) (18))", inferRangeWithIncludes.execute(base + """
                         int main(void) { return gcd(?, 12); }
                         """, 1, 20, 6).toString());
+        // Exercise Linux 7.4's static_branch_likely(&efficient_ffs_key) fallback path too.
+        assertEquals("((6))", evalWithIncludes.execute(base + """
+                        int main(void) {
+                            efficient_ffs_key = 0;
+                            return gcd(48, 18);
+                        }
+                        """).toString());
     }
 
     @Test

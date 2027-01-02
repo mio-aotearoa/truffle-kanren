@@ -66,12 +66,15 @@ section counts and alignment offsets via `(minikanren)`'s suspended-goal
 constraints (`delay-goal`). In addition, `flake.nix` and `flake.lock` pin
 upstream `oven-sh/bun` at commit `8d5672c5529049f1a9a3453d07e6cd6a1564abc7`
 (exposed as `$BUN_SRC` inside `nix develop` and `@bun_src` in Bazel via
-`bazel/flake_sources.bzl`, without duplicating upstream files in git), and
-`tests/scheme/test/RustMiniKanrenRealBunTest.java` parses unmodified
-`src/aot/emit/layout.rs` and `src/aot/emit/mod.rs` verbatim and executes
-`round_up`, `byte_count`, `plan_sections`, `Header::new`, and
-`EmitError::limit` forward and in reverse (including with Bun's full
-31-variant `ProgramList` schema).
+`bazel/flake_sources.bzl`, without duplicating upstream files in git).
+`rust.scm` parses **100% of all 578 `.rs` files (174,860 lines)** in Bun's
+entire `src/aot/` compiler crate verbatim, and
+`tests/scheme/test/RustMiniKanrenRealBunTest.java` executes unmodified
+`src/aot/emit/layout.rs`, `src/aot/emit/mod.rs`, `src/aot/module_keys.rs`,
+`src/aot/ir/name_class.rs`, `src/aot/ir/property_keys.rs`, and
+`src/aot/ir/sections.rs` forward and in reverse (including Bun's full
+31-variant `ProgramList` schema, `const fn` keyword tables, mutable
+`SectionWriter`, and reverse `Loader`/`PropertyKeyKind` synthesis).
 [Bun's AOT emitter layout](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L135-L160) ·
 [Section indexes](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L60-L61) ·
 [Header-size constant](https://github.com/oven-sh/bun/blob/8d5672c5529049f1a9a3453d07e6cd6a1564abc7/src/aot/emit/layout.rs#L14) ·

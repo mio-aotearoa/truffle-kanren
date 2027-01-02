@@ -330,6 +330,12 @@
    (cons "unlikely" (cons 'fn (cons '("x") "(x)")))
    (cons "READ_ONCE" (cons 'fn (cons '("x") "(x)")))
    (cons "WRITE_ONCE" (cons 'fn (cons '("x" "v") "((x) = (v))")))
+   (cons "DEFINE_STATIC_KEY_TRUE" (cons 'fn (cons '("name") "int name = 1")))
+   (cons "DEFINE_STATIC_KEY_FALSE" (cons 'fn (cons '("name") "int name = 0")))
+   (cons "DECLARE_STATIC_KEY_TRUE" (cons 'fn (cons '("name") "extern int name")))
+   (cons "DECLARE_STATIC_KEY_FALSE" (cons 'fn (cons '("name") "extern int name")))
+   (cons "static_branch_likely" (cons 'fn (cons '("k") "(*(k))")))
+   (cons "static_branch_unlikely" (cons 'fn (cons '("k") "(*(k))")))
    (cons "barrier" (cons 'fn (cons '() "((void)0)")))))
 
 (define (c-parse-macro-params str)

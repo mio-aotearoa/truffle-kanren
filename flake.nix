@@ -16,7 +16,7 @@
       flake = false;
     };
     linux = {
-      url = "github:torvalds/linux/v6.12";
+      url = "github:torvalds/linux/v7.4";
       flake = false;
     };
     bun = {

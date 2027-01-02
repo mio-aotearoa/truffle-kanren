@@ -71,18 +71,18 @@ and runs both forward and in reverse:
   `sys_dispatch`:** inverts nice-to-weight lookups, `dev_t` bitfields, and
   unknown syscall numbers through `switch`.
 
-## Real Unmodified Linux Kernel v6.12 Sources (`flake.lock`)
+## Real Unmodified Linux Kernel v7.4 Sources (`flake.lock`)
 
 Rather than duplicating Linux kernel files in this repository, `flake.nix` and
-`flake.lock` pin upstream `torvalds/linux` (`v6.12`) and expose it as
+`flake.lock` pin upstream `torvalds/linux` (`v7.4`) and expose it as
 `$LINUX_SRC` inside `nix develop` (and `@linux_src` in Bazel via
 `bazel/flake_sources.bzl`). `tests/scheme/test/CMiniKanrenRealLinuxTest.java`
-executes 16 unmodified upstream files both forward and in reverse:
+executes 17 unmodified upstream files both forward and in reverse:
 
 - `include/asm-generic/getorder.h`, `include/asm-generic/bitops/{__ffs,__fls,fls,fls64}.h` (`get_order`, `fls64`, `__fls`, `__ffs`)
 - `include/linux/kdev_t.h` (`MKDEV`, `new_encode_dev`, `new_decode_dev`, `old_decode_dev` — pure symbolic reverse)
 - `include/linux/err.h` (`ERR_PTR`, `PTR_ERR`, `IS_ERR` — pure symbolic reverse)
-- `include/linux/align.h`, `include/linux/const.h`, `include/vdso/const.h`, `include/uapi/linux/const.h` (`ALIGN`, `IS_ALIGNED`)
+- `include/linux/align.h`, `include/vdso/align.h`, `include/linux/const.h`, `include/vdso/const.h`, `include/uapi/linux/const.h` (`ALIGN`, `IS_ALIGNED`)
 - `lib/math/gcd.c`, `lib/math/lcm.c` (`gcd`, `lcm`, `lcm_not_zero`)
 - `lib/math/int_sqrt.c` (`int_sqrt`)
 - `lib/math/int_pow.c` (`int_pow`)
