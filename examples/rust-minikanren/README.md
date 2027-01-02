@@ -141,19 +141,31 @@ bazel-bin/scheme examples/rust-minikanren/decompile-bun-aot.scm /tmp/program.bun
 ```
 
 To analyze a Linux x86-64 executable containing a single Bun native AOT v6 image,
-enter the development shell and use a Python with Capstone 5. The shell below
-loads Capstone from the repository's pinned nixpkgs.
+use the Java CLI and a Capstone 5 shared library. This example uses the library
+from the repository's pinned nixpkgs.
 
 ```sh
 nix develop
-nix shell --impure --expr 'let pkgs = (builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.${builtins.currentSystem}; in pkgs.python3.withPackages (ps: [ ps.capstone ])'
-python3 examples/rust-minikanren/decompile-bun-native.py /path/to/executable \
-  --jobs 4 --cfg functions.jsonl.gz --javascript functions.mjs
-python3 -m unittest discover -s examples/rust-minikanren -p 'test_bun_aot_*.py'
+bazel build //:decompile_bun_native //:scheme
+capstone=$(nix build --no-link --print-out-paths --impure --expr \
+  '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.${builtins.currentSystem}.capstone')
+bazel-bin/decompile_bun_native /path/to/executable --capstone "$capstone/lib/libcapstone.so" \
+  --jobs 4 --cfg functions.jsonl.gz --verified-javascript functions.mjs
 ```
 
-`bazel test //:bun_aot_image_test //:bun_aot_lift_test` runs the image and
-instruction-lifting tests without Capstone.
+Use `--verified-javascript` to turn supported native functions into Bun IR
+bodies and run the pinned Bun `src/aot/lower/operator.rs` under the miniKanren
+Rust interpreter. The Scheme decompiler renders an expression after lowering
+it back to the same body words. This mode handles straight-line expressions,
+including register projections and supported boxed Int32 operations.
+`--bun-ir FILE` saves the bodies in Scheme datum form. To run verification
+separately, use `bazel-bin/scheme examples/rust-minikanren/decompile-bun-aot.scm
+--body-stream FILE`.
+
+`bazel test //:bun_aot_image_test //:bun_aot_lift_test //:bun_aot_native_test`
+runs the Java image, lifting, and control-flow tests without Capstone. To test
+the Java-to-Scheme workflow as well, run
+`bazel run //:bun_aot_native_test -- "$capstone/lib/libcapstone.so"`.
 
 The native command scans the function table and prints a coverage summary.
 Use `--function INDEX` to inspect specific entries, repeating the option as
@@ -163,10 +175,10 @@ Indirect transfers have an unknown target. Direct calls are treated as
 potentially returning, including calls to runtime helpers. Output paths must
 be new files. The input executable is read as data.
 
-The JavaScript module models the primary native result for functions whose
-reachable paths the lifter could translate. It handles register operations,
-tagged primitive comparisons, Int32 operations and direct branches in a subset
-of Bun's native calling convention. Parameters correspond to native argument
+Use `--javascript FILE` for direct Java lifting. This output models the primary
+native result for functions whose reachable paths it could translate. It
+handles register operations, tagged primitive comparisons, Int32 operations and
+direct branches in a subset of Bun's native calling convention. Parameters correspond to native argument
 registers and expect the entry's specialized input types. Export names use
 function table indexes.
 The control-flow output also covers functions with calls, memory accesses,

@@ -4,17 +4,19 @@
         (scheme file)
         (scheme load)
         (scheme process-context)
+        (scheme read)
         (scheme repl)
         (scheme write))
 
 ;; Standalone miniKanren Bun AOT binary (.bunaot) decompiler CLI.
 ;; Usage:
 ;;   bazel-bin/scheme examples/rust-minikanren/decompile-bun-aot.scm <input.bunaot>
+;;   bazel-bin/scheme examples/rust-minikanren/decompile-bun-aot.scm --body-stream <input.scm>
 ;;
-;; Reads a real 31-section Bun AOT binary file from disk, extracts its Header,
-;; Bytes, Strings, Functions, and Code sections, runs unmodified upstream Bun
-;; emit/mod.rs + emit/layout.rs + CoCompiler-style self-verifying lifting inside
-;; rust.scm (miniKanren), and prints runnable decompiled JavaScript to stdout.
+;; The binary mode checks the 31-section header against Bun emit/layout.rs.
+;; Both modes verify each lifted body by recompiling it with Bun's unmodified
+;; lower/operator.rs inside rust.scm (miniKanren).
+;; Each body-stream datum has the form (function-index parameter-count word ...).
 
 (define (read-all-bytes path)
   (let ((port (open-binary-input-file path)))
@@ -79,7 +81,7 @@
     ((BitAnd) 6)
     ((EqEqEq NotEqEq) 7)
     ((Lt Le Gt Ge) 8)
-    ((Shl Shr) 9)
+    ((Shl Shr UShr) 9)
     ((Add Sub) 10)
     ((Mul Div Rem) 11)
     (else (error "unknown BinOp" op))))
@@ -96,6 +98,7 @@
     ((BitXor) "^")
     ((Shl) "<<")
     ((Shr) ">>")
+    ((UShr) ">>>")
     ((Lt) "<")
     ((Le) "<=")
     ((Gt) ">")
@@ -117,11 +120,16 @@
         (fields (cadddr node)))
     (case variant
       ((Param) (list-ref params (car fields)))
-      ((Int) (number->string (car fields)))
+      ((Int)
+       (let ((word (car fields)))
+         (number->string (if (< word #x80000000) word (- word #x100000000)))))
       ((Unary)
-       (let* ((op (caddr (car fields)))
+       (let* ((op (js-unop-symbol (caddr (car fields))))
               (inner (format-js-expr (cadr fields) params 13 #f)))
-         (string-append (js-unop-symbol op) inner)))
+         (if (and (or (string=? op "+") (string=? op "-"))
+                  (char=? (string-ref op 0) (string-ref inner 0)))
+             (string-append op "(" inner ")")
+             (string-append op inner))))
       ((Binary)
        (let* ((op (caddr (car fields)))
               (prec (js-binop-precedence op))
@@ -345,7 +353,9 @@ fn opcode_to_binop(code: u32) -> BinOp {
     }
 }
 fn opcode_arity(op: u32) -> u32 {
-    if op <= 8 { 1 } else { 2 }
+    if op >= 1 && op <= 6 { 1 }
+    else if (op >= 10 && op <= 24) || op == 27 { 2 }
+    else { 0 }
 }
 fn lift_value(id: u32, param_count: u32, ops: &Vec<u32>, arg1s: &Vec<u32>, arg2s: &Vec<u32>) -> JsExpr {
     if id < param_count {
@@ -361,6 +371,8 @@ fn lift_value(id: u32, param_count: u32, ops: &Vec<u32>, arg1s: &Vec<u32>, arg2s
         JsExpr::Unary(UnOp::Minus, lift_value(a, param_count, ops, arg1s, arg2s))
     } else if op == 3 {
         JsExpr::Unary(UnOp::BitNot, lift_value(a, param_count, ops, arg1s, arg2s))
+    } else if op == 4 {
+        JsExpr::Unary(UnOp::Not, JsExpr::Unary(UnOp::Not, lift_value(a, param_count, ops, arg1s, arg2s)))
     } else if op == 6 {
         JsExpr::Unary(UnOp::Plus, lift_value(a, param_count, ops, arg1s, arg2s))
     } else if op == 5 {
@@ -380,21 +392,35 @@ fn lift_value(id: u32, param_count: u32, ops: &Vec<u32>, arg1s: &Vec<u32>, arg2s
         JsExpr::Binary(opcode_to_binop(op), lhs, rhs)
     }
 }
-fn decompile_and_verify_fn(code: Vec<u32>) -> JsExpr {
+fn decompile_and_verify_fn(code: Vec<u32>) -> Option<JsExpr> {
+    if code.len() < 8 || code[0] != 0 || code[1] != ABSENT_WORD { return None; }
     let param_count = code[2];
     let local_count = code[3];
     let mut pos = (4 + param_count) as usize;
+    if pos + 4 > code.len() { return None; }
     let mut ops = Vec::new();
     let mut arg1s = Vec::new();
     let mut arg2s = Vec::new();
     let mut vi = 0;
     while vi < local_count {
+        if pos + 3 > code.len() { return None; }
         let op = code[pos];
         let arity = opcode_arity(op);
+        if arity == 0 || pos + 2 + arity as usize > code.len() { return None; }
+        let a = code[pos + 2];
+        let value = param_count + vi;
+        if op != 1 && a >= value { return None; }
+        if op == 5 {
+            if a < param_count { return None; }
+            let source = ops[(a - param_count) as usize];
+            if source != 4 && source != 24 { return None; }
+        }
         ops.push(op);
-        arg1s.push(code[pos + 2]);
+        arg1s.push(a);
         if arity == 2 {
-            arg2s.push(code[pos + 3]);
+            let b = code[pos + 3];
+            if b >= value { return None; }
+            arg2s.push(b);
             pos += 4;
         } else {
             arg2s.push(0);
@@ -402,23 +428,59 @@ fn decompile_and_verify_fn(code: Vec<u32>) -> JsExpr {
         }
         vi += 1;
     }
+    if pos + 4 != code.len() || code[pos] != 1 || code[pos + 2] != 0 { return None; }
     let ret_val = code[pos + 3];
+    if ret_val >= param_count + local_count { return None; }
     let ast = lift_value(ret_val, param_count, &ops, &arg1s, &arg2s);
     // CoCompiler self-verification inside miniKanren: re-compile the lifted AST
     // through the forward Bun AOT bytecode emitter and unify bit-for-bit!
     let recode = encode_function_body(ast, param_count);
-    assert_eq!(recode, code);
-    ast
+    if recode == code { Some(ast) } else { None }
 }
 ")
 
 (load "examples/rust-minikanren/rust.scm")
-(define rust-run (eval 'rust-run-source (interaction-environment)))
+(define rust-parse (eval 'rust-parse (interaction-environment)))
+(define rust-run (eval 'rust-run (interaction-environment)))
+
+(define (bun-rust-source include-layout?)
+  (let ((bun-src (or (get-environment-variable "BUN_SRC")
+                     (error "BUN_SRC environment variable must be set (run inside nix develop)"))))
+    (string-append
+     bun-31-schema-and-decompiler "\n"
+     (if include-layout?
+         (string-append
+          (read-file-string (string-append bun-src "/src/aot/emit/mod.rs")) "\n"
+          (read-file-string (string-append bun-src "/src/aot/emit/layout.rs")) "\n")
+         "")
+     (read-file-string (string-append bun-src "/src/aot/lower/operator.rs")) "\n")))
+
+(define (make-body-decompiler rust-source)
+  (let ((program (rust-parse (string-append rust-source "decompile_and_verify_fn(input)"))))
+    (lambda (words name parameters)
+      (unless (and (>= (length words) 8) (= (length parameters) (caddr words)))
+        (error "invalid Bun AOT function header" name))
+      ;; Bind a vector in the cached Rust AST. Reusing the AST avoids parsing
+      ;; the Bun compiler sources again for each function in the input.
+      (let* ((vector-expr (list 'macro-call 'vec
+                                (list (list 'array (map (lambda (word) (list 'int word)) words)))))
+             (result (rust-run (list 'let 'input vector-expr program))))
+        (unless (and (pair? result) (eq? (car result) 'variant) (eq? (caddr result) 'Some))
+          (error "Bun AOT body did not round-trip through the supported compiler subset" name))
+        (display "export function ")
+        (display name)
+        (display "(")
+        (display (join-strings parameters ", "))
+        (display ") {\n  return ")
+        (display (format-js-expr (car (cadddr result)) parameters 0 #f))
+        (display ";\n}\n")))))
 
 (define (decompile-bunaot-file path)
   (let* ((bv (read-all-bytes path))
          (file-len (bytevector-length bv))
-         (header (read-u32-list bv 0 66))
+         (header (begin
+                   (when (< file-len (* 66 4)) (error "truncated Bun AOT header" path))
+                   (read-u32-list bv 0 66)))
          (magic (list-ref header 0))
          (size-in-bytes (list-ref header 3))
          (bytes-off (list-ref header (+ 4 (* 0 2))))
@@ -429,12 +491,7 @@ fn decompile_and_verify_fn(code: Vec<u32>) -> JsExpr {
          (fn-cnt (list-ref header (+ 4 (* 22 2) 1)))
          (code-off (list-ref header (+ 4 (* 23 2))))
          (code-cnt (list-ref header (+ 4 (* 23 2) 1)))
-         (bun-src (or (get-environment-variable "BUN_SRC")
-                      (error "BUN_SRC environment variable must be set (run inside nix develop)")))
-         (mod-rs (read-file-string (string-append bun-src "/src/aot/emit/mod.rs")))
-         (layout-rs (read-file-string (string-append bun-src "/src/aot/emit/layout.rs")))
-         (operator-rs (read-file-string (string-append bun-src "/src/aot/lower/operator.rs")))
-         (rust-base (string-append bun-31-schema-and-decompiler "\n" mod-rs "\n" layout-rs "\n" operator-rs "\n")))
+         (rust-source (bun-rust-source #t)))
     (unless (= magic 1112886853)
       (error "invalid Bun AOT magic" magic))
     (unless (= size-in-bytes file-len)
@@ -444,7 +501,7 @@ fn decompile_and_verify_fn(code: Vec<u32>) -> JsExpr {
     ;; Bun emit/layout.rs (plan_sections + Header::new) inside miniKanren!
     (let* ((verify-hdr-src
             (string-append
-             rust-base
+             rust-source
              "fn main() -> bool { let totals = ["
              (number->string bytes-cnt) ", " (number->string str-cnt)
              ", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "
@@ -453,56 +510,69 @@ fn decompile_and_verify_fn(code: Vec<u32>) -> JsExpr {
              "let Ok(plan) = plan_sections(&totals) else { return false; }; "
              "let expected = { " (vec-push-snippet header) " }; "
              "Header::new(&plan).to_wire_words() == expected }"))
-           (hdr-ok (rust-run verify-hdr-src)))
+           (hdr-ok (rust-run (rust-parse verify-hdr-src))))
       (unless (eq? hdr-ok #t)
         (error "31-section Header failed upstream emit/layout.rs verification")))
 
-    ;; Step 2: Extract string table + every Function record, lift each function's Code
-    ;; bytecode via miniKanren, verify bit-for-bit forward recompilation, and emit JS!
-    (let* ((str-offsets (read-u32-list bv str-off str-cnt))
-           (all-fn-words (read-u32-list bv fn-off (* fn-cnt 28)))
-           (all-code-words (read-u32-list bv code-off code-cnt)))
+    (let ((decompile-body (make-body-decompiler rust-source)))
       (display "// Decompiled from Bun AOT 31-section binary via truffle-kanren (miniKanren + rust.scm)\n\n")
-      (let loop ((i 0))
-        (when (< i fn-cnt)
-          (let* ((rec-base (* i 28))
-                 (c-first (list-ref all-fn-words rec-base))
-                 (c-count (list-ref all-fn-words (+ rec-base 1)))
-                 (str-id (list-ref all-fn-words (+ rec-base 4)))
-                 (s-start (list-ref str-offsets str-id))
+      (do ((i 0 (+ i 1))) ((= i fn-cnt))
+        (let* ((rec-base (+ fn-off (* i 112)))
+               (c-first (u32-le bv rec-base))
+               (c-count (u32-le bv (+ rec-base 4)))
+               (block-count (u32-le bv (+ rec-base 8)))
+               (str-id (u32-le bv (+ rec-base 16))))
+          (unless (and (< str-id str-cnt) (<= (+ c-first c-count) code-cnt))
+            (error "invalid Bun AOT function record" i))
+          (unless (= block-count 1)
+            (error "unsupported Bun AOT function block count" i block-count))
+          (let* ((s-start (u32-le bv (+ str-off (* 4 str-id))))
                  (s-end (if (< (+ str-id 1) str-cnt)
-                            (list-ref str-offsets (+ str-id 1))
-                            bytes-cnt))
-                 (sig (utf8->string (bytevector-copy bv (+ bytes-off s-start) (+ bytes-off s-end))))
-                 (sig-parts (string-split-char sig #\:))
-                 (fn-name (car sig-parts))
-                 (params (if (and (pair? (cdr sig-parts)) (> (string-length (cadr sig-parts)) 0))
-                             (string-split-char (cadr sig-parts) #\,)
-                             '()))
-                 (fn-code (let take ((k 0) (rest (list-tail all-code-words c-first)) (acc '()))
-                            (if (= k c-count) (reverse acc) (take (+ k 1) (cdr rest) (cons (car rest) acc)))))
-                 (decompile-src
-                  (string-append
-                   rust-base
-                   "fn main() -> JsExpr { let code = { "
-                   (vec-push-snippet fn-code)
-                   " }; decompile_and_verify_fn(code) }"))
-                 (ast (rust-run decompile-src))
-                 (expr-js (format-js-expr ast params 0 #f)))
-            (display "export function ")
-            (display fn-name)
-            (display "(")
-            (display (join-strings params ", "))
-            (display ") {\n  return ")
-            (display expr-js)
-            (display ";\n}\n")
-            (when (< (+ i 1) fn-cnt)
-              (newline))
-            (loop (+ i 1))))))))
+                            (u32-le bv (+ str-off (* 4 (+ str-id 1))))
+                            bytes-cnt)))
+            (unless (<= s-start s-end bytes-cnt)
+              (error "invalid Bun AOT function signature offset" i))
+            (let* ((sig (utf8->string (bytevector-copy bv (+ bytes-off s-start) (+ bytes-off s-end))))
+                   (sig-parts (string-split-char sig #\:))
+                   (fn-name (car sig-parts))
+                   (params (if (and (pair? (cdr sig-parts)) (> (string-length (cadr sig-parts)) 0))
+                               (string-split-char (cadr sig-parts) #\,)
+                               '()))
+                   (words (read-u32-list bv (+ code-off (* 4 c-first)) c-count)))
+              (unless (= i 0) (newline))
+              (decompile-body words fn-name params))))))))
+
+(define (unsigned-word? word)
+  (and (exact-integer? word) (<= 0 word #xffffffff)))
+
+(define (parameter-names count)
+  (let loop ((i count) (names '()))
+    (if (= i 0) names (loop (- i 1) (cons (string-append "arg" (number->string i)) names)))))
+
+(define (decompile-body-stream path)
+  (let ((decompile-body (make-body-decompiler (bun-rust-source #f))))
+    (call-with-input-file path
+      (lambda (port)
+        (display "// Decompiled through Bun AOT lowering in miniKanren\n\n")
+        (let loop ((entry (read port)) (first? #t))
+          (unless (eof-object? entry)
+            (unless (and (list? entry) (>= (length entry) 10)
+                         (let check ((words entry))
+                           (or (null? words) (and (unsigned-word? (car words)) (check (cdr words))))))
+              (error "expected (function-index parameter-count bun-word ...)" path))
+            (let ((index (car entry)) (count (cadr entry)) (words (cddr entry)))
+              (unless (and (<= count (- (length words) 8)) (= count (caddr words)))
+                (error "invalid Bun AOT parameter count" index count))
+              (unless first? (newline))
+              (decompile-body words (string-append "fn_" (number->string index)) (parameter-names count)))
+            (loop (read port) #f)))))))
 
 (let ((args (command-line)))
-  (if (< (length args) 2)
-      (begin
-        (display "usage: scheme examples/rust-minikanren/decompile-bun-aot.scm <input.bunaot>\n" (current-error-port))
-        (exit 2))
-      (decompile-bunaot-file (cadr args))))
+  (cond
+    ((and (= (length args) 3) (string=? (cadr args) "--body-stream"))
+     (decompile-body-stream (caddr args)))
+    ((and (= (length args) 2) (not (string=? (cadr args) "--body-stream")))
+     (decompile-bunaot-file (cadr args)))
+    (else
+     (display "usage: scheme examples/rust-minikanren/decompile-bun-aot.scm <input.bunaot> | --body-stream <input.scm>\n" (current-error-port))
+     (exit 2))))
