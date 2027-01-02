@@ -18,6 +18,7 @@ import com.oracle.truffle.api.instrumentation.AllocationReporter;
 import com.oracle.truffle.api.nodes.Node;
 
 import scheme.runtime.value.SPort;
+import scheme.runtime.value.SSymbol;
 import scheme.runtime.value.SymbolTable;
 
 /**
@@ -128,6 +129,12 @@ public final class SchemeContext {
     public long spills;
     /** Measurements of a thread's stack ({@link StackBudget#remainingStack}), for tests. */
     public long stackProbes;
+    /** Per-context miniKanren variable ID block and scope counter (avoids cross-core contention). */
+    public long mkNextVarId;
+    public long mkVarLimit;
+    public long mkNextScopeId;
+    /** Interned {@code set} tag cached for miniKanren set/tree checks. */
+    public SSymbol mkSetSymbol;
     /**
      * The sharing epoch (design.md "Owned segments"): a spill's segments are owned, resumed in
      * place, while their token holds the epoch this was when the root prompt took them. Bumped

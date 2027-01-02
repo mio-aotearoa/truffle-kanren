@@ -1,7 +1,7 @@
 (define-library (minikanren)
   (import (scheme base)
           (only (r7rs %primitives)
-                %mk-var %mk-var? %mk-walk %mk-deep-walk %mk-unify %mk-reify
+                %mk-var %mk-scope %mk-var? %mk-walk %mk-deep-walk %mk-unify %mk-reify
                 %mk-disequal %mk-disequality-residuals %mk-ground-not-equal?
                 %mk-suspend %mk-pop-woken))
   (export run run* fresh conde == =/= var? walk unify reify
@@ -12,24 +12,48 @@
           seto ino !ino disjo !disjo uniono union+o !uniono subseteqo subseto subtracto
           listo freeo lookupo)
   (begin
-    ;; A stream is '(), or a pair (state . thunk) whose thunk makes the rest of the stream.
-    (define (s-null? s) (null? s))
-    (define (s-car s) (car s))
-    (define (s-cdr s) ((cdr s)))
-    (define (s-cons x thunk) (cons x thunk))
+    ;; Search stream representation (faster-minikanren style, compatible with custom user goals):
+    ;;   #f or '()               => empty stream (failure)
+    ;;   (procedure? s)          => immature (suspended) thunk (lambda () stream)
+    ;;   (pair? s)               => mature stream (state . rest-stream)
+    ;;   otherwise (KanrenState) => singleton mature stream (zero cons allocation)
+    (define (s-pull s)
+      (if (procedure? s) (s-pull (s)) s))
 
-    ;; Interleaves two streams: one answer from s1, then one from (s2-thunk), and so on, so an
-    ;; infinite branch cannot starve its sibling.
-    (define (s-interleave s1 s2-thunk)
-      (if (s-null? s1)
-          (s2-thunk)
-          (s-cons (s-car s1)
-                  (lambda () (s-interleave (s2-thunk) (lambda () (s-cdr s1)))))))
+    (define (s-null? s)
+      (let ((s (s-pull s)))
+        (or (not s) (null? s))))
+
+    ;; Lazy mplus: f2 is a zero-argument thunk so unused conde branches are never evaluated.
+    (define (mplus s1 f2)
+      (cond
+        ((or (not s1) (null? s1)) (f2))
+        ((procedure? s1) (lambda () (mplus (f2) s1)))
+        ((pair? s1)
+         (let ((tail (cdr s1)))
+           (if (or (not tail) (null? tail))
+               (cons (car s1) f2)
+               (cons (car s1)
+                     (lambda ()
+                       (mplus (f2) (if (procedure? tail) tail (lambda () tail))))))))
+        (else
+         (cons s1 f2))))
+
+    (define (bind s g)
+      (cond
+        ((or (not s) (null? s)) #f)
+        ((procedure? s) (lambda () (bind (s) g)))
+        ((pair? s)
+         (let ((tail (cdr s)))
+           (if (or (not tail) (null? tail))
+               (g (car s))
+               (mplus (g (car s)) (lambda () (bind tail g))))))
+        (else
+         (g s))))
 
     ;; Fair n-ary interleaving (concurrentKanren's disj_conc, cooperatively): a round-robin
     ;; queue of branches, each branch forced only when its turn comes, so recursive goals stay
     ;; lazy and every branch gets one answer per round.
-    ;; A two-list queue avoids copying every waiting branch on each round.
     (define (queue-empty) (cons '() '()))
     (define (queue-normalize q)
       (if (null? (car q)) (cons (reverse (cdr q)) '()) q))
@@ -47,50 +71,56 @@
             (let* ((item+rest (queue-pop queue))
                    (item (car item+rest))
                    (rest (cdr item+rest))
-                   (stream (if (and (pair? item) (eq? (car item) 'pending))
-                               ((cdr item)) item)))
-              (if (s-null? stream)
-                  (step rest)
-                  (s-cons (s-car stream)
-                          (lambda ()
-                            (step (queue-push rest
-                                              (cons 'pending (cdr stream)))))))))))
+                   (stream (s-pull (if (and (pair? item) (eq? (car item) 'pending))
+                                       ((cdr item))
+                                       item))))
+              (cond
+                ((or (not stream) (null? stream)) (step rest))
+                ((pair? stream)
+                 (let ((tail (cdr stream)))
+                   (cons (car stream)
+                         (lambda ()
+                           (if (or (not tail) (null? tail))
+                               (step rest)
+                               (step (queue-push rest
+                                                 (cons 'pending (lambda () tail)))))))))
+                (else
+                 (cons stream (lambda () (step rest)))))))))
 
     (define (s-take n s)
-      (if (or (and n (= n 0)) (s-null? s))
+      (if (and n (= n 0))
           '()
-          (let ((head (s-car s)))
-            (if (and n (= n 1))
-                (list head)
-                (cons head (s-take (and n (- n 1)) (s-cdr s)))))))
+          (let ((s (s-pull s)))
+            (cond
+              ((or (not s) (null? s)) '())
+              ((pair? s)
+               (let ((popped (%mk-pop-woken (car s))))
+                 (if popped
+                     (s-take n (mplus ((conj-all (car popped)) (cdr popped))
+                                      (lambda () (cdr s))))
+                     (if (and n (= n 1))
+                         (list (car s))
+                         (cons (car s) (s-take (and n (- n 1)) (cdr s)))))))
+              (else
+               (let ((popped (%mk-pop-woken s)))
+                 (if popped
+                     (s-take n ((conj-all (car popped)) (cdr popped)))
+                     (list s))))))))
 
     ;; Public view of the core operations.
     (define (var? x) (%mk-var? x))
     (define (walk u s) (%mk-walk u s))
+    ;; Public unify bumps scope so manual multi-branch callers stay purely persistent.
+    (define (unify u v s) (%mk-unify u v (%mk-scope s)))
+    ;; Set canonicalization happens inline inside %mk-reify when a set vector is present.
+    (define (reify u s) (%mk-reify u s))
 
-    ;; Set objects unify extensionally; other terms use the engine primitive.
-    (define (unify u v s)
-      (let ((wu (walk u s)) (wv (walk v s)))
-        (cond
-          ((and (set-object? wu) (set-object? wv))
-           (if (set=? (minikanren-deep-walk wu s) (minikanren-deep-walk wv s)) s #f))
-          ((and (set-object? wu) (not (var? wv))) #f)
-          ((and (set-object? wv) (not (var? wu))) #f)
-          (else (%mk-unify u v s)))))
+    (define (succeed s) (if (null? s) (cons s '()) s))
 
-    ;; Reified sets are canonical: flattened, deduplicated, one proper vector form.
-    (define (reify u s)
-      (canonicalize-sets (%mk-reify u s)))
-
-    (define (succeed s) (s-cons s (lambda () '())))
-
-    ;; Run any suspended goals woken by the latest unification, chaining as woken goals
-    ;; unify additional variables.
-    (define (wake-suspended s)
-      (let ((popped (%mk-pop-woken s)))
-        (if popped
-            ((conj-all (car popped)) (cdr popped))
-            (succeed s))))
+    ;; Per-context GlobalCell flag (guarded by a single Truffle Assumption): stays #f until
+    ;; delay-goal actually suspends a goal, so GraalVM constant-folds all %mk-pop-woken checks
+    ;; away in pure miniKanren programs.
+    (define %mk-any-suspended #f)
 
     ;; On-demand laziness (Walrus '25 / Goals as Constraints '23): suspend goal until any
     ;; currently unbound variable reachable from watched-terms becomes bound. If all watched
@@ -99,43 +129,47 @@
       (lambda (s)
         (let ((suspended (%mk-suspend watched-terms goal s)))
           (if suspended
-              (succeed suspended)
+              (begin
+                (unless %mk-any-suspended (set! %mk-any-suspended #t))
+                suspended)
               (goal s)))))
 
     ;; Goals are procedures over search states. Custom goals can inspect and extend a state
     ;; through walk and unify.
     (define (== u v)
       (lambda (s)
-        (let ((s (unify u v s)))
-          (if s (wake-suspended s) '()))))
+        (let ((s1 (%mk-unify u v s)))
+          (if s1
+              (if %mk-any-suspended
+                  (let ((popped (%mk-pop-woken s1)))
+                    (if popped
+                        ((conj-all (car popped)) (cdr popped))
+                        s1))
+                  s1)
+              #f))))
 
     ;; Tree disequality. The solver rejects circular terms and set objects, including
     ;; those reached by walking a variable in a pending constraint.
     ;; (run* (x y) (=/= (cons x y) '(1 . 2))) => ((_.0 _.1 (=/= ((_.0 1) (_.1 2)))))
     ;; Each residual group lists bindings that cannot all hold together.
     (define (=/= u v)
-      (lambda (s)
-        (let ((s (%mk-disequal u v s)))
-          (if s (succeed s) '()))))
+      (lambda (s) (%mk-disequal u v s)))
 
     (define (disj g1 g2)
-      (lambda (s) (s-interleave (g1 s) (lambda () (g2 s)))))
+      (lambda (s)
+        (let ((s (%mk-scope s)))
+          (mplus (g1 s) (lambda () (g2 s))))))
 
     (define (disj-list gs)
       (lambda (s)
-        (s-interleave-thunks
-         (map (lambda (g) (cons 'pending (lambda () (g s)))) gs))))
+        (let ((s (%mk-scope s)))
+          (s-interleave-thunks
+           (map (lambda (g) (cons 'pending (lambda () (g s)))) gs)))))
 
     (define-syntax disj-conc
       (syntax-rules ()
         ((disj-conc g ...)
          (disj-list (list g ...)))))
-
-    (define (bind s g)
-      (if (s-null? s)
-          '()
-          (s-interleave (g (s-car s))
-                        (lambda () (bind (s-cdr s) g)))))
 
     (define (conj g1 g2)
       (lambda (s) (bind (g1 s) g2)))
@@ -145,9 +179,10 @@
     ;; g2 are not checked; its first answer is enough to know the conjunction may succeed.
     (define (conj-sce g1 g2)
       (lambda (s)
-        (if (s-null? (g2 s))
-            '()
-            (bind (g1 s) g2))))
+        (let ((s (%mk-scope s)))
+          (if (s-null? (g2 s))
+              #f
+              (bind (g1 s) g2)))))
 
     (define (conj-all gs)
       (if (null? gs)
@@ -156,36 +191,122 @@
               (car gs)
               (conj (car gs) (conj-all (cdr gs))))))
 
-    (define (call/fresh f)
-      (lambda (s) ((f (%mk-var)) s)))
+    ;; State-threading goal compiler for fresh and conde (strictly O(N) linear macro expansion
+    ;; with monomorphic DirectCallNode call sites for GraalVM Truffle inlining): avoids closure
+    ;; allocation, singleton cons allocation, and eager evaluation of later goals when == or =/=
+    ;; fails, waking any suspended goals at the end of each == / =/= run.
+    (define (wake-only s)
+      (if %mk-any-suspended
+          (let ((popped (%mk-pop-woken s)))
+            (if popped
+                ((conj-all (car popped)) (cdr popped))
+                s))
+          s))
+
+    (define-syntax run-goals
+      (syntax-rules (== =/= fresh)
+        ((run-goals s) (wake-only s))
+        ((run-goals s (== u v))
+         (let ((s1 (%mk-unify u v s)))
+           (if s1 (if %mk-any-suspended (wake-only s1) s1) #f)))
+        ((run-goals s (== u v) g2 g3 ...)
+         (let ((s1 (%mk-unify u v s)))
+           (if s1 (run-goals s1 g2 g3 ...) #f)))
+        ((run-goals s (=/= u v))
+         (let ((s1 (%mk-disequal u v s)))
+           (if s1 (if %mk-any-suspended (wake-only s1) s1) #f)))
+        ((run-goals s (=/= u v) g2 g3 ...)
+         (let ((s1 (%mk-disequal u v s)))
+           (if s1 (run-goals s1 g2 g3 ...) #f)))
+        ((run-goals s (fresh (x ...) g1 g2 ...))
+         (let ((x (%mk-var s)) ...)
+           (run-goals s g1 g2 ...)))
+        ((run-goals s g)
+         (let ((goal g))
+           (if %mk-any-suspended
+               (let ((popped (%mk-pop-woken s)))
+                 (if popped
+                     (bind ((conj-all (car popped)) (cdr popped)) goal)
+                     (goal s)))
+               (goal s))))
+        ((run-goals s g1 g2 g3 ...)
+         (let ((goal g1))
+           (let ((st (if %mk-any-suspended
+                         (let ((popped (%mk-pop-woken s)))
+                           (if popped
+                               (bind ((conj-all (car popped)) (cdr popped)) goal)
+                               (goal s)))
+                         (goal s))))
+             (if (or (not st) (null? st))
+                 #f
+                 (let ((k (lambda (s1) (run-goals s1 g2 g3 ...))))
+                   (cond
+                     ((procedure? st) (lambda () (bind (st) k)))
+                     ((pair? st)
+                      (let ((tail (cdr st)))
+                        (if (or (not tail) (null? tail))
+                            (k (car st))
+                            (mplus (k (car st)) (lambda () (bind tail k))))))
+                     (else (k st))))))))))
+
+    ;; Linear-expansion lazy mplus* with monomorphic (f2) call site so GraalVM inlines and
+    ;; escape-analyzes failing branches (zero closure allocation on #f) while staying lazy on hits.
+    (define-syntax mplus*
+      (syntax-rules ()
+        ((mplus* e) e)
+        ((mplus* e1 e2 ...)
+         (let ((s1 e1)
+               (f2 (lambda () (mplus* e2 ...))))
+           (cond
+             ((or (not s1) (null? s1)) (f2))
+             ((procedure? s1) (lambda () (mplus (f2) s1)))
+             ((pair? s1)
+              (let ((tail (cdr s1)))
+                (if (or (not tail) (null? tail))
+                    (cons (car s1) f2)
+                    (cons (car s1)
+                          (lambda ()
+                            (mplus (f2) (if (procedure? tail) tail (lambda () tail))))))))
+             (else (cons s1 f2)))))))
 
     (define-syntax fresh
       (syntax-rules ()
-        ((fresh () g ...)
-         (conj-all (list g ...)))
-        ((fresh (x . xs) g ...)
-         (call/fresh (lambda (x) (fresh xs g ...))))))
+        ((fresh () g) g)
+        ((fresh () g1 g2 ...)
+         (lambda (s) (run-goals s g1 g2 ...)))
+        ((fresh (x ...) g1 g2 ...)
+         (lambda (s)
+           (let ((x (%mk-var s)) ...)
+             (run-goals s g1 g2 ...))))))
 
     (define-syntax conde
       (syntax-rules ()
         ((conde)
-         (lambda (s) '()))
-        ((conde (g ...))
-         (lambda (s) ((conj-all (list g ...)) s)))
-        ((conde (g ...) more ...)
-         (disj-conc (lambda (s) ((conj-all (list g ...)) s))
-                    (lambda (s) ((conde more ...) s))))))
+         (lambda (s) #f))
+        ((conde (g1 g2 ...))
+         (lambda (s) (lambda () (run-goals s g1 g2 ...))))
+        ((conde (g1 g2 ...) (h1 h2 ...) ...)
+         (lambda (s)
+           (lambda ()
+             (let ((s (%mk-scope s)))
+               (mplus* (run-goals s g1 g2 ...)
+                       (run-goals s h1 h2 ...) ...)))))))
 
     ;; Observational deduplication and bottom-up memoization (Kudasov '26, arXiv:2607.25373).
     (define (s-prune key-fn stream)
       (let loop ((s stream) (seen '()))
-        (if (s-null? s)
-            '()
-            (let* ((st (s-car s))
-                   (k (key-fn st)))
-              (if (member k seen)
-                  (loop (s-cdr s) seen)
-                  (s-cons st (lambda () (loop (s-cdr s) (cons k seen)))))))))
+        (let ((s (s-pull s)))
+          (cond
+            ((or (not s) (null? s)) '())
+            ((pair? s)
+             (let* ((st (car s))
+                    (k (key-fn st)))
+               (if (member k seen)
+                   (loop (cdr s) seen)
+                   (cons st (lambda () (loop (cdr s) (cons k seen)))))))
+            (else
+             (let ((k (key-fn s)))
+               (if (member k seen) '() s)))))))
 
     (define (prune key-fn goal)
       (lambda (s)
@@ -230,19 +351,23 @@
                   (lambda ()
                     (let* ((vars (let loop ((n arity) (acc '()))
                                    (if (= n 0) acc (loop (- n 1) (cons (%mk-var) acc)))))
-                           (raw ((apply body-fn vars) '()))
+                           (raw ((apply body-fn vars) (%mk-scope '())))
                            (pruned (s-prune (lambda (st) (key-fn (reify vars st))) raw)))
                       (letrec ((wrap
                                 (lambda (stream)
-                                  (if (s-null? stream)
-                                      '()
-                                      (let ((node (cons (reify vars (s-car stream)) #f))
-                                            (tail-thunk (cdr stream)))
-                                        (set-cdr! node (lambda ()
-                                                         (let ((next (wrap (tail-thunk))))
-                                                           (set-cdr! node next)
-                                                           next)))
-                                        node)))))
+                                  (let ((stream (s-pull stream)))
+                                    (cond
+                                      ((or (not stream) (null? stream)) '())
+                                      ((pair? stream)
+                                       (let ((node (cons (reify vars (car stream)) #f))
+                                             (tail (cdr stream)))
+                                         (set-cdr! node (lambda ()
+                                                          (let ((next (wrap tail)))
+                                                            (set-cdr! node next)
+                                                            next)))
+                                         node))
+                                      (else
+                                       (cons (reify vars stream) '())))))))
                         (let ((first (wrap pruned)))
                           (set! cache first)
                           first)))))))
@@ -250,10 +375,10 @@
           (lambda (s)
             (let ((entry (if (procedure? node) (node) node)))
               (if (null? entry)
-                  '()
-                  (let ((next-stream (lambda () ((replay-node (cdr entry) args) s))))
-                    (s-interleave ((== args (instantiate-template (car entry))) s)
-                                  next-stream))))))
+                  #f
+                  (let ((s (%mk-scope s)))
+                    (mplus ((== args (instantiate-template (car entry))) s)
+                           (lambda () ((replay-node (cdr entry) args) s))))))))
         (lambda args
           (ensure-cache!)
           (replay-node cache args))))
@@ -266,16 +391,46 @@
             (length '(arg ...))
             key-fn
             (lambda (arg ...)
-              (conj-all (list g ...))))))))
+              (fresh () g ...)))))))
 
+    ;; Fused tail-recursive stream consumption + reification (constant stack, zero intermediate
+    ;; state list, fast 1-var and 2-var paths).
     (define (answers n vars goal)
-      (map (lambda (s)
-             (let ((residuals (%mk-disequality-residuals vars s)))
-               (if (null? residuals)
-                   (map (lambda (v) (reify v s)) vars)
-                   ;; Reify the answers and their constraints under the same variable names.
-                   (reify (append vars (list (cons '=/= residuals))) s))))
-           (s-take n (bind (goal '()) wake-suspended))))
+      (let* ((single (and (pair? vars) (null? (cdr vars))))
+             (pair2 (and (not single) (pair? vars) (pair? (cdr vars)) (null? (cddr vars))))
+             (v0 (and (pair? vars) (car vars)))
+             (v1 (and pair2 (cadr vars))))
+        (define (reify-answer s)
+          (let ((residuals (%mk-disequality-residuals vars s)))
+            (if (null? residuals)
+                (cond
+                  (single (list (%mk-reify v0 s)))
+                  (pair2 (list (%mk-reify v0 s) (%mk-reify v1 s)))
+                  (else (map (lambda (v) (%mk-reify v s)) vars)))
+                ;; Reify the answers and their constraints under the same variable names.
+                (%mk-reify (append vars (list (cons '=/= residuals))) s))))
+        (let loop ((rem n) (stream (goal (%mk-scope '()))) (acc '()))
+          (if (and rem (= rem 0))
+              (reverse acc)
+              (let ((s (s-pull stream)))
+                (cond
+                  ((or (not s) (null? s)) (reverse acc))
+                  ((pair? s)
+                   (let ((popped (and %mk-any-suspended (%mk-pop-woken (car s)))))
+                     (if popped
+                         (loop rem
+                               (mplus ((conj-all (car popped)) (cdr popped))
+                                      (lambda () (cdr s)))
+                               acc)
+                         (let ((next-acc (cons (reify-answer (car s)) acc)))
+                           (if (and rem (= rem 1))
+                               (reverse next-acc)
+                               (loop (and rem (- rem 1)) (cdr s) next-acc))))))
+                  (else
+                   (let ((popped (and %mk-any-suspended (%mk-pop-woken s))))
+                     (if popped
+                         (loop rem ((conj-all (car popped)) (cdr popped)) acc)
+                         (reverse (cons (reify-answer s) acc)))))))))))
 
     (define (check-count who n)
       (if (not (or (not n) (and (exact-integer? n) (>= n 0))))
@@ -283,17 +438,25 @@
 
     (define-syntax run
       (syntax-rules ()
-        ((run n (v ...) g ...)
+        ((run n (v ...) g1 g2 ...)
          (let ((v (%mk-var)) ...)
            (begin
              (check-count 'run n)
-             (answers n (list v ...) (conj-all (list g ...))))))))
+             (answers n (list v ...) (fresh () g1 g2 ...)))))
+        ((run n (v ...))
+         (let ((v (%mk-var)) ...)
+           (begin
+             (check-count 'run n)
+             (answers n (list v ...) succeed))))))
 
     (define-syntax run*
       (syntax-rules ()
-        ((run* (v ...) g ...)
+        ((run* (v ...) g1 g2 ...)
          (let ((v (%mk-var)) ...)
-           (answers #f (list v ...) (conj-all (list g ...)))))))
+           (answers #f (list v ...) (fresh () g1 g2 ...))))
+        ((run* (v ...))
+         (let ((v (%mk-var)) ...)
+           (answers #f (list v ...) succeed)))))
 
     ;; -----------------------------------------------------------------------
     ;; Sets and association lists (set-Kanren's data structures, in R7RS vectors)
@@ -389,16 +552,6 @@
       (and (set-object? a) (set-object? b)
            (set-subset? a b) (set-subset? b a)))
 
-    ;; Canonical form used by reify: rebuild every set object through set->list.
-    (define (canonicalize-sets v)
-      (cond
-        ((pair? v) (cons (canonicalize-sets (car v)) (canonicalize-sets (cdr v))))
-        ((vector? v)
-         (if (set-object? v)
-             (make-set-list (map canonicalize-sets (set->list v)))
-             (list->vector (map canonicalize-sets (vector->list v)))))
-        (else v)))
-
     ;; Deep walk for the constraint goals that inspect values.
     (define (minikanren-deep-walk term s)
       (%mk-deep-walk term s))
@@ -416,7 +569,7 @@
                            (not (set-element-equal? va vb))
                            (%mk-ground-not-equal? va vb s))
                        (succeed s))
-                      (else '()))))))
+                      (else #f))))))
         check))
 
     ;; Type constraint: suspends while x is an unbound variable and enforces set? once bound.
@@ -427,7 +580,7 @@
                     (cond
                       ((set-object? v) (succeed s))
                       ((var? v) ((delay-goal (list v) check) s))
-                      (else '()))))))
+                      (else #f))))))
         check))
 
     ;; Membership: disjunction over a finite set's elements; suspends if the set is unbound.
@@ -439,7 +592,7 @@
                       ((set-object? v)
                        ((disj-list (map (lambda (e) (== el e)) (set->list v))) s))
                       ((var? v) ((delay-goal (list v) check) s))
-                      (else '()))))))
+                      (else #f))))))
         check))
 
     (define (!ino el st)
@@ -447,12 +600,12 @@
                 (lambda (s)
                   (let ((v (minikanren-deep-walk st s)) (e (minikanren-deep-walk el s)))
                     (cond
-                      ((and (not (var? v)) (not (set-object? v))) '())
+                      ((and (not (var? v)) (not (set-object? v))) #f)
                       ((or (var? v) (var? e))
                        ((delay-goal (list v e) check) s))
                       ((not (set-member? e v))
                        (succeed s))
-                      (else '()))))))
+                      (else #f))))))
         check))
 
     (define (disjo a b)
@@ -462,14 +615,14 @@
                     (cond
                       ((or (and (not (var? va)) (not (set-object? va)))
                            (and (not (var? vb)) (not (set-object? vb))))
-                       '())
+                       #f)
                       ((or (var? va) (var? vb))
                        ((delay-goal (list va vb) check) s))
                       ((let loop ((xs (set->list va)))
                          (or (null? xs)
                              (and (not (set-member? (car xs) vb)) (loop (cdr xs)))))
                        (succeed s))
-                      (else '()))))))
+                      (else #f))))))
         check))
 
     (define (!disjo a b)
@@ -479,14 +632,14 @@
                     (cond
                       ((or (and (not (var? va)) (not (set-object? va)))
                            (and (not (var? vb)) (not (set-object? vb))))
-                       '())
+                       #f)
                       ((or (var? va) (var? vb))
                        ((delay-goal (list va vb) check) s))
                       ((let loop ((xs (set->list va)))
                          (and (pair? xs)
                               (or (set-member? (car xs) vb) (loop (cdr xs)))))
                        (succeed s))
-                      (else '()))))))
+                      (else #f))))))
         check))
 
     (define (uniono a b c)
@@ -499,15 +652,15 @@
                       ((or (and (not (var? va)) (not (set-object? va)))
                            (and (not (var? vb)) (not (set-object? vb)))
                            (and (not (var? vc)) (not (set-object? vc))))
-                       '())
+                       #f)
                       ((and (set-object? va) (set-object? vb) (set-object? vc))
-                       (if (set=? (set-union va vb) vc) (succeed s) '()))
+                       (if (set=? (set-union va vb) vc) (succeed s) #f))
                       ((and (set-object? va) (set-object? vb) (var? vc))
                        ((== c (set-union va vb)) s))
                       ((and (set-object? va) (set-object? vc) (var? vb))
-                       (if (set-subset? va vc) ((== b (set-difference vc va)) s) '()))
+                       (if (set-subset? va vc) ((== b (set-difference vc va)) s) #f))
                       ((and (set-object? vb) (set-object? vc) (var? va))
-                       (if (set-subset? vb vc) ((== a (set-difference vc vb)) s) '()))
+                       (if (set-subset? vb vc) ((== a (set-difference vc vb)) s) #f))
                       (else ((delay-goal (list va vb vc) check) s)))))))
         check))
 
@@ -524,12 +677,12 @@
                       ((or (and (not (var? va)) (not (set-object? va)))
                            (and (not (var? vb)) (not (set-object? vb)))
                            (and (not (var? vc)) (not (set-object? vc))))
-                       '())
+                       #f)
                       ((or (var? va) (var? vb) (var? vc))
                        ((delay-goal (list va vb vc) check) s))
                       ((not (set=? (set-union va vb) vc))
                        (succeed s))
-                      (else '()))))))
+                      (else #f))))))
         check))
 
     (define (subseteqo b p)
@@ -539,12 +692,12 @@
                     (cond
                       ((or (and (not (var? vb)) (not (set-object? vb)))
                            (and (not (var? vp)) (not (set-object? vp))))
-                       '())
+                       #f)
                       ((or (var? vb) (var? vp))
                        ((delay-goal (list vb vp) check) s))
                       ((set-subset? vb vp)
                        (succeed s))
-                      (else '()))))))
+                      (else #f))))))
         check))
 
     (define (subseto b p)
@@ -554,12 +707,12 @@
                     (cond
                       ((or (and (not (var? vb)) (not (set-object? vb)))
                            (and (not (var? vp)) (not (set-object? vp))))
-                       '())
+                       #f)
                       ((or (var? vb) (var? vp))
                        ((delay-goal (list vb vp) check) s))
                       ((and (set-subset? vb vp) (not (set=? vb vp)))
                        (succeed s))
-                      (else '()))))))
+                      (else #f))))))
         check))
 
     (define (subtracto l o w)
@@ -572,9 +725,9 @@
                       ((or (and (not (var? vl)) (not (set-object? vl)))
                            (and (not (var? vo)) (not (set-object? vo)))
                            (and (not (var? vw)) (not (set-object? vw))))
-                       '())
+                       #f)
                       ((and (set-object? vl) (set-object? vo) (set-object? vw))
-                       (if (set=? (set-difference vl vo) vw) (succeed s) '()))
+                       (if (set=? (set-difference vl vo) vw) (succeed s) #f))
                       ((and (set-object? vl) (set-object? vo) (var? vw))
                        ((== w (set-difference vl vo)) s))
                       (else ((delay-goal (list vl vo vw) check) s)))))))

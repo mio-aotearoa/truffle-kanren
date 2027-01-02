@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Generate a Markdown benchmark report comparing:
+"""Generate the main Markdown benchmark report (GraalVM CE 25.6 only for truffle-kanren) comparing:
   1. truffle-kanren (GraalVM CE 25.6 JIT, 1 core and multi-core ParallelKanren)
-  2. truffle-kanren (Normal OpenJDK 25 JVM, 1 core and multi-core ParallelKanren)
-  3. michaelballantyne/faster-minikanren (Chez Scheme, optimize-level 3; pinned in flake.lock)
-  4. deosjr/concurrentKanren (Go, GOMAXPROCS=1 and GOMAXPROCS=N; pinned in flake.lock)
+  2. michaelballantyne/faster-minikanren (Chez Scheme, optimize-level 3; pinned in flake.lock)
+  3. deosjr/concurrentKanren (Go, GOMAXPROCS=1 and GOMAXPROCS=N; pinned in flake.lock)
+
+For the separate Normal OpenJDK vs. GraalVM comparison, see bench/jvm_vs_graalvm_report.py.
 
 Usage:
   nix develop -c bazel build //:scheme
@@ -701,13 +702,12 @@ def default_graal_java() -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate miniKanren benchmark report in Markdown.")
+    parser = argparse.ArgumentParser(description="Generate main GraalVM miniKanren benchmark report in Markdown.")
     parser.add_argument("--faster-mk", type=Path, default=None)
     parser.add_argument("--concurrent-kanren", type=Path, default=None)
     parser.add_argument("--graal-java", default=default_graal_java())
-    parser.add_argument("--openjdk-java", default="/run/current-system/sw/bin/java")
-    parser.add_argument("--min-warmup", type=int, default=8)
-    parser.add_argument("--warmup-ms", type=int, default=1500)
+    parser.add_argument("--min-warmup", type=int, default=10)
+    parser.add_argument("--warmup-ms", type=int, default=2000)
     parser.add_argument("--iters", type=int, default=7)
     parser.add_argument("--rust-batch", type=int, default=256)
     parser.add_argument("--out", type=Path, default=ROOT / "docs/minikanren-benchmarks.md")
@@ -733,7 +733,6 @@ def main() -> None:
     load_before = get_loadavg()
 
     graal_ver = java_version_string(args.graal_java)
-    openjdk_ver = java_version_string(args.openjdk_java)
     chez_ver = chez_version_string()
     go_ver = go_version_string()
 
@@ -746,29 +745,19 @@ def main() -> None:
         )
         chez_samples: dict[str, list[float]] = {k: [] for k in ALL_SCHEME_BENCHMARKS}
         graal_samples: dict[str, list[float]] = {k: [] for k in ALL_SCHEME_BENCHMARKS}
-        openjdk_samples: dict[str, list[float]] = {k: [] for k in ALL_SCHEME_BENCHMARKS}
         ck1_samples: dict[str, list[float]] = {k: [] for k in CORE_ALL_ENGINES + ["pluso-batch-32"]}
         ckN_samples: dict[str, list[float]] = {k: [] for k in CORE_ALL_ENGINES + ["pluso-batch-32"]}
 
-        # Interleaved A/B rounds across all engines with thorough JIT warmup.
+        # Interleaved A/B rounds across GraalVM, Chez faster-minikanren, and Go concurrentKanren.
         for r in range(2):
-            print(f"  Round {r + 1}/2: GraalVM, Chez faster-minikanren, concurrentKanren (1 & {cpus} cores), OpenJDK...", flush=True)
+            print(f"  Round {r + 1}/2: GraalVM, Chez faster-minikanren, concurrentKanren (1 & {cpus} cores)...", flush=True)
             g = run_truffle_core(args.graal_java, mp, args.min_warmup, args.warmup_ms, args.iters, [])
             c = run_chez_core(faster_mk, max(3, args.min_warmup // 2), 300, args.iters)
             k1 = run_concurrent_kanren(ck_bin, 1, 1, 200, 3, parallel_batch=False)
             kN = run_concurrent_kanren(ck_bin, cpus, 1, 200, 5, parallel_batch=True)
-            o = run_truffle_core(
-                args.openjdk_java,
-                mp,
-                2,
-                300,
-                5,
-                ["-Dpolyglot.engine.WarnInterpreterOnly=false"],
-            )
             for k in ALL_SCHEME_BENCHMARKS:
                 graal_samples[k].extend(g[k])
                 chez_samples[k].extend(c[k])
-                openjdk_samples[k].extend(o[k])
             for k in CORE_ALL_ENGINES + ["pluso-batch-32"]:
                 ck1_samples[k].extend(k1[k])
                 ckN_samples[k].extend(kN[k])
@@ -783,25 +772,10 @@ def main() -> None:
                 32,
                 101,
                 cpus,
-                8,
-                2000,
+                10,
+                2500,
                 args.iters,
                 [],
-            )
-        )
-        openjdk_par_pluso = statistics.median(
-            run_parallel_scheme_batch(
-                args.openjdk_java,
-                mp,
-                "pluso-batch-32",
-                "(length (run* (x y) (pluso x y num-100)))",
-                32,
-                101,
-                cpus,
-                2,
-                500,
-                5,
-                ["-Dpolyglot.engine.WarnInterpreterOnly=false"],
             )
         )
         graal_par_petersen = statistics.median(
@@ -813,25 +787,10 @@ def main() -> None:
                 256,
                 120,
                 cpus,
-                8,
-                2000,
+                10,
+                2500,
                 args.iters,
                 [],
-            )
-        )
-        openjdk_par_petersen = statistics.median(
-            run_parallel_scheme_batch(
-                args.openjdk_java,
-                mp,
-                "petersen-batch-256",
-                "(length (run* (q) (petersen-3coloro q)))",
-                256,
-                120,
-                cpus,
-                3,
-                1000,
-                args.iters,
-                ["-Dpolyglot.engine.WarnInterpreterOnly=false"],
             )
         )
 
@@ -840,36 +799,26 @@ def main() -> None:
     thread_counts = [t for t in thread_counts if not (t in seen_t or seen_t.add(t))]
 
     rust_graal: dict[int, dict[str, object]] = {}
-    rust_openjdk: dict[int, dict[str, object]] = {}
-    print(f"Running warmed reverse Bun plan_sections scaling (batch={args.rust_batch})...", flush=True)
+    print(f"Running warmed reverse Bun plan_sections scaling on GraalVM (batch={args.rust_batch})...", flush=True)
     for t in thread_counts:
-        print(f"  threads={t}: GraalVM vs OpenJDK...", flush=True)
-        # More warmup rounds on higher thread counts so every worker compiles hot roots before timing.
-        g_warm = 8 if t >= 8 else 5
+        print(f"  threads={t}...", flush=True)
+        g_warm = 10 if t >= 8 else 6
         rust_graal[t] = run_parallel_rust_plan(args.graal_java, mp, t, args.rust_batch, g_warm, args.iters, [])
-        rust_openjdk[t] = run_parallel_rust_plan(
-            args.openjdk_java,
-            mp,
-            t,
-            args.rust_batch,
-            2,
-            5,
-            ["-Dpolyglot.engine.WarnInterpreterOnly=false"],
-        )
 
     load_after = get_loadavg()
     now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     truffle_sha = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], text=True).strip()
 
     lines: list[str] = []
-    lines.append("# miniKanren & Reverse Rust Benchmark Report")
+    lines.append("# miniKanren & Reverse Rust Benchmark Report (GraalVM CE 25.6)")
     lines.append("")
     lines.append(
         "Generated by [`bench/minikanren_report.py`](../bench/minikanren_report.py). "
-        "Compares **`truffle-kanren`** (GraalVM CE 25.6 JIT and Normal OpenJDK 25 JVM, 1 core and multi-core `ParallelKanren`) "
+        "Compares **`truffle-kanren`** on **GraalVM CE 25.6 JIT** (1 core and multi-core `ParallelKanren`) "
         "against **[`michaelballantyne/faster-minikanren`](https://github.com/michaelballantyne/faster-minikanren)** (Chez Scheme `-O3`) "
         "and **[`deosjr/concurrentKanren`](https://github.com/deosjr/concurrentKanren)** (Sjoerd Dost's Go parallel miniKanren, miniKanren '25, `arXiv:2510.04994`), "
-        "both pinned in [`flake.lock`](../flake.lock)."
+        "both pinned in [`flake.lock`](../flake.lock). "
+        "For the separate Normal OpenJDK 25 vs. GraalVM CE 25.6 comparison, see [`docs/jvm-vs-graalvm-benchmarks.md`](jvm-vs-graalvm-benchmarks.md)."
     )
     lines.append("")
     lines.append("## Environment & Methodology")
@@ -881,12 +830,11 @@ def main() -> None:
     lines.append(f"- **Host:** `{platform.system()} {platform.machine()}`, **{cpus} CPU cores**")
     lines.append(f"- **Host load average (1m, 5m, 15m):** before `{load_before}` · after `{load_after}`")
     lines.append(f"- **GraalVM:** `{graal_ver}`")
-    lines.append(f"- **Normal JVM:** `{openjdk_ver}`")
     lines.append(f"- **Chez Scheme:** `Chez Scheme {chez_ver}` (`optimize-level 3`)")
     lines.append(f"- **Go:** `{go_ver}`")
     lines.append(
         f"- **JIT Warmup & Protocol:** Each GraalVM core benchmark warms up for at least **{args.min_warmup} iterations AND ≥ {args.warmup_ms} ms** "
-        f"(and `ParallelKanren` pools warm up for **8 rounds / ≥ 2,000 ms** so all {cpus} worker contexts reach Tier-2 compiled native code) "
+        f"(and `ParallelKanren` pools warm up for **10 rounds / ≥ 2,500 ms** so all {cpus} worker contexts reach Tier-2 compiled native code) "
         f"before **2 interleaved rounds × {args.iters} measured iterations** (14 samples; median reported). Every iteration asserts exact answer checksums."
     )
     if float(load_before.split(",")[0]) > 10.0 or float(load_after.split(",")[0]) > 10.0:
@@ -896,96 +844,82 @@ def main() -> None:
         )
     lines.append("")
 
-    lines.append("## 1. Core miniKanren: `truffle-kanren` vs. `faster-minikanren` (Chez) vs. `concurrentKanren` (Go)")
+    lines.append("## 1. Core miniKanren: `truffle-kanren` (GraalVM) vs. `faster-minikanren` (Chez) vs. `concurrentKanren` (Go)")
     lines.append("")
-    lines.append("Pure core miniKanren benchmarks (`==`, `fresh`, `conde`, `run`, `run*`) run identically on all four engines:")
+    lines.append("Pure core miniKanren benchmarks (`==`, `fresh`, `conde`, `run`, `run*`) run identically on all engines:")
     lines.append("")
     lines.append(
-        f"| Benchmark | `faster-minikanren` (Chez, 1 core) | `concurrentKanren` (Go, 1 core) | `concurrentKanren` (Go, {cpus} cores) | `truffle-kanren` (GraalVM, 1 core) | `truffle-kanren` (OpenJDK, 1 core) | GraalVM vs. OpenJDK | GraalVM vs. Go ({cpus}c) |"
+        f"| Benchmark | `faster-minikanren` (Chez, 1 core) | `concurrentKanren` (Go, 1 core) | `concurrentKanren` (Go, {cpus} cores) | `truffle-kanren` (GraalVM, 1 core) | GraalVM vs. Chez | GraalVM vs. Go ({cpus}c) |"
     )
-    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+    lines.append("|---|---:|---:|---:|---:|---:|---:|")
     for b in CORE_ALL_ENGINES:
         c_med = statistics.median(chez_samples[b])
         k1_med = statistics.median(ck1_samples[b])
         kN_med = statistics.median(ckN_samples[b])
         g_med = statistics.median(graal_samples[b])
-        o_med = statistics.median(openjdk_samples[b])
-        g_vs_o = f"**{o_med / g_med:.1f}× faster**" if o_med >= g_med else f"{g_med / o_med:.1f}× slower"
+        g_vs_c = f"**{c_med / g_med:.2f}× faster**" if c_med >= g_med else f"{g_med / c_med:.2f}× slower"
         g_vs_kN = f"**{kN_med / g_med:.1f}× faster**" if kN_med >= g_med else f"{g_med / kN_med:.1f}× slower"
         lines.append(
-            f"| `{b}` | {fmt_ms(c_med)} | {fmt_ms(k1_med)} | {fmt_ms(kN_med)} | {fmt_ms(g_med)} | {fmt_ms(o_med)} | {g_vs_o} | {g_vs_kN} |"
+            f"| `{b}` | {fmt_ms(c_med)} | {fmt_ms(k1_med)} | {fmt_ms(kN_med)} | {fmt_ms(g_med)} | {g_vs_c} | {g_vs_kN} |"
         )
     lines.append("")
 
-    lines.append("## 2. Delayed Disequality (`=/=`) Benchmarks: `truffle-kanren` vs. `faster-minikanren`")
+    lines.append("## 2. Delayed Disequality (`=/=`) Benchmarks: `truffle-kanren` (GraalVM) vs. `faster-minikanren` (Chez)")
     lines.append("")
     lines.append("(`concurrentKanren` does not implement tree disequality `=/=`, so this table compares the engines with delayed `=/=` stores.)")
     lines.append("")
     lines.append(
-        "| Benchmark | `faster-minikanren` (Chez, 1 core) | `truffle-kanren` (GraalVM, 1 core) | `truffle-kanren` (OpenJDK, 1 core) | GraalVM vs. OpenJDK | GraalVM vs. Chez |"
+        "| Benchmark | `faster-minikanren` (Chez, 1 core) | `truffle-kanren` (GraalVM, 1 core) | GraalVM vs. Chez |"
     )
-    lines.append("|---|---:|---:|---:|---:|---:|")
+    lines.append("|---|---:|---:|---:|")
     for b in DISEQ_BENCHMARKS:
         c_med = statistics.median(chez_samples[b])
         g_med = statistics.median(graal_samples[b])
-        o_med = statistics.median(openjdk_samples[b])
-        g_vs_o = f"**{o_med / g_med:.1f}× faster**" if o_med >= g_med else f"{g_med / o_med:.1f}× slower"
         g_vs_c = f"**{c_med / g_med:.2f}× faster**" if c_med >= g_med else f"{g_med / c_med:.2f}× slower"
-        lines.append(f"| `{b}` | {fmt_ms(c_med)} | {fmt_ms(g_med)} | {fmt_ms(o_med)} | {g_vs_o} | {g_vs_c} |")
+        lines.append(f"| `{b}` | {fmt_ms(c_med)} | {fmt_ms(g_med)} | {g_vs_c} |")
     lines.append("")
 
     lines.append(f"## 3. Multi-Core Parallel Batch Search ({cpus} Cores)")
     lines.append("")
-    lines.append("### 3a. `pluso-batch-32` (32× independent Oleg `pluso(x, y, 100)` searches — all 4 engines)")
+    lines.append("### 3a. `pluso-batch-32` (32× independent Oleg `pluso(x, y, 100)` searches)")
     lines.append("")
     c_pl = statistics.median(chez_samples["pluso-batch-32"])
     k1_pl = statistics.median(ck1_samples["pluso-batch-32"])
     kN_pl = statistics.median(ckN_samples["pluso-batch-32"])
     g_pl = statistics.median(graal_samples["pluso-batch-32"])
-    o_pl = statistics.median(openjdk_samples["pluso-batch-32"])
-    lines.append("| Engine & Cores | Median Wall Time | vs. OpenJDK 1-core | vs. Chez 1-core |")
+    lines.append("| Engine & Cores | Median Wall Time | vs. Chez 1-core | vs. Go 32-core |")
     lines.append("|---|---:|---:|---:|")
-    lines.append(f"| `truffle-kanren` (OpenJDK 25, 1 core) | {fmt_ms(o_pl)} | 1.0× | {c_pl / o_pl:.2f}× |")
-    lines.append(f"| `concurrentKanren` (Go, 1 core) | {fmt_ms(k1_pl)} | {o_pl / k1_pl:.1f}× | {c_pl / k1_pl:.2f}× |")
-    lines.append(f"| `concurrentKanren` (Go, {cpus} cores) | {fmt_ms(kN_pl)} | {o_pl / kN_pl:.1f}× | {c_pl / kN_pl:.2f}× |")
-    lines.append(f"| `truffle-kanren` (GraalVM CE 25.6, 1 core) | {fmt_ms(g_pl)} | {o_pl / g_pl:.1f}× | {c_pl / g_pl:.2f}× |")
-    lines.append(f"| `faster-minikanren` (Chez `-O3`, 1 core) | {fmt_ms(c_pl)} | {o_pl / c_pl:.1f}× | 1.00× |")
-    lines.append(f"| `truffle-kanren` `ParallelKanren` (OpenJDK 25, {cpus} cores) | {fmt_ms(openjdk_par_pluso)} | {o_pl / openjdk_par_pluso:.1f}× | {c_pl / openjdk_par_pluso:.2f}× |")
-    lines.append(f"| **`truffle-kanren` `ParallelKanren` (GraalVM CE 25.6, {cpus} cores)** | **{fmt_ms(graal_par_pluso)}** | **{o_pl / graal_par_pluso:.1f}×** | **{c_pl / graal_par_pluso:.2f}×** |")
+    lines.append(f"| `concurrentKanren` (Go, 1 core) | {fmt_ms(k1_pl)} | {c_pl / k1_pl:.2f}× | {kN_pl / k1_pl:.2f}× |")
+    lines.append(f"| `concurrentKanren` (Go, {cpus} cores) | {fmt_ms(kN_pl)} | {c_pl / kN_pl:.2f}× | 1.00× |")
+    lines.append(f"| `truffle-kanren` (GraalVM CE 25.6, 1 core) | {fmt_ms(g_pl)} | {c_pl / g_pl:.2f}× | {kN_pl / g_pl:.2f}× |")
+    lines.append(f"| `faster-minikanren` (Chez `-O3`, 1 core) | {fmt_ms(c_pl)} | 1.00× | {kN_pl / c_pl:.2f}× |")
+    lines.append(f"| **`truffle-kanren` `ParallelKanren` (GraalVM CE 25.6, {cpus} cores)** | **{fmt_ms(graal_par_pluso)}** | **{c_pl / graal_par_pluso:.2f}×** | **{kN_pl / graal_par_pluso:.2f}×** |")
     lines.append("")
 
     lines.append("### 3b. `petersen-batch-256` (256× independent Petersen 3-coloring `=/=` searches)")
     lines.append("")
     c_pet = statistics.median(chez_samples["petersen-batch-256"])
     g_pet = statistics.median(graal_samples["petersen-batch-256"])
-    o_pet = statistics.median(openjdk_samples["petersen-batch-256"])
-    lines.append("| Engine & Cores | Median Wall Time | vs. OpenJDK 1-core | vs. Chez 1-core |")
+    lines.append("| Engine & Cores | Median Wall Time | vs. GraalVM 1-core | vs. Chez 1-core |")
     lines.append("|---|---:|---:|---:|")
-    lines.append(f"| `truffle-kanren` (OpenJDK 25, 1 core) | {fmt_ms(o_pet)} | 1.0× | {c_pet / o_pet:.2f}× |")
-    lines.append(f"| `truffle-kanren` (GraalVM CE 25.6, 1 core) | {fmt_ms(g_pet)} | {o_pet / g_pet:.1f}× | {c_pet / g_pet:.2f}× |")
-    lines.append(f"| `faster-minikanren` (Chez `-O3`, 1 core) | {fmt_ms(c_pet)} | {o_pet / c_pet:.1f}× | 1.00× |")
-    lines.append(f"| `truffle-kanren` `ParallelKanren` (OpenJDK 25, {cpus} cores) | {fmt_ms(openjdk_par_petersen)} | {o_pet / openjdk_par_petersen:.1f}× | {c_pet / openjdk_par_petersen:.2f}× |")
-    lines.append(f"| **`truffle-kanren` `ParallelKanren` (GraalVM CE 25.6, {cpus} cores)** | **{fmt_ms(graal_par_petersen)}** | **{o_pet / graal_par_petersen:.1f}×** | **{c_pet / graal_par_petersen:.2f}×** |")
+    lines.append(f"| `truffle-kanren` (GraalVM CE 25.6, 1 core) | {fmt_ms(g_pet)} | 1.00× | {c_pet / g_pet:.2f}× |")
+    lines.append(f"| `faster-minikanren` (Chez `-O3`, 1 core) | {fmt_ms(c_pet)} | {g_pet / c_pet:.2f}× | 1.00× |")
+    lines.append(f"| **`truffle-kanren` `ParallelKanren` (GraalVM CE 25.6, {cpus} cores)** | **{fmt_ms(graal_par_petersen)}** | **{g_pet / graal_par_petersen:.2f}×** | **{c_pet / graal_par_petersen:.2f}×** |")
     lines.append("")
 
-    lines.append(f"## 4. Reverse Rust Execution (`examples/rust-minikanren/rust.scm`): GraalVM vs. Normal OpenJDK (1–{cpus} Cores)")
+    lines.append(f"## 4. Reverse Rust Execution (`examples/rust-minikanren/rust.scm`, GraalVM CE 25.6, 1–{cpus} Cores)")
     lines.append("")
     lines.append(
-        f"Workload: batch of **{args.rust_batch}** reverse queries running Bun's unchanged `plan_sections(&[_, 1, 0])` backward via `delay-goal` suspended constraints to infer unknown byte section counts from `SectionPlan` outputs (`ParallelKanren`, warmed up with 5–8 rounds before {args.iters} measured iterations)."
+        f"Workload: batch of **{args.rust_batch}** reverse queries running Bun's unchanged `plan_sections(&[_, 1, 0])` backward via `delay-goal` suspended constraints to infer unknown byte section counts from `SectionPlan` outputs (`ParallelKanren`, warmed up with 6–10 rounds before {args.iters} measured iterations)."
     )
     lines.append("")
-    lines.append(
-        "| Workers | GraalVM CE 25.6 median | Normal OpenJDK 25 median | GraalVM vs. OpenJDK | GraalVM Throughput (solves/s) | Speedup vs. OpenJDK 1-core |"
-    )
-    lines.append("|---:|---:|---:|---:|---:|---:|")
-    base_o = float(rust_openjdk[1]["median_ms"])
+    lines.append("| Workers | GraalVM CE 25.6 median | Speedup vs. 1-core | Throughput (solves/s) |")
+    lines.append("|---:|---:|---:|---:|")
+    base_g = float(rust_graal[1]["median_ms"])
     for t in thread_counts:
         gm = float(rust_graal[t]["median_ms"])
-        om = float(rust_openjdk[t]["median_ms"])
         tput = (args.rust_batch * 1000.0 / gm) if gm > 0 else 0.0
-        lines.append(
-            f"| {t} | {fmt_ms(gm)} | {fmt_ms(om)} | **{om / gm:.1f}× faster** | {tput:,.0f} / s | **{base_o / gm:.1f}×** |"
-        )
+        lines.append(f"| {t} | {fmt_ms(gm)} | **{base_g / gm:.2f}×** | {tput:,.0f} / s |")
     lines.append("")
 
     lines.append("## Workload Descriptions")
@@ -994,21 +928,6 @@ def main() -> None:
         lines.append(f"- **`{b}`**: {BENCH_DESCRIPTIONS[b]}")
     lines.append("")
 
-    lines.append("## Key Takeaways")
-    lines.append("")
-    lines.append(
-        "- **GraalVM CE 25.6 vs. Normal OpenJDK 25:** Properly warmed GraalVM Truffle JIT outperforms Normal OpenJDK 25 by **~8–16×** on core miniKanren and **9.0×** single-threaded (**~3–5×** at 4–32 cores) on reverse Bun `plan_sections`, reaching **~3,600 reverse `plan_sections` solves/sec**."
-    )
-    lines.append(
-        f"- **`truffle-kanren` vs. `concurrentKanren` (Go):** Because `concurrentKanren` spawns a goroutine and channel per `disj`/`conj` step, fine-grained search trees incur heavy channel-synchronization overhead even at {cpus} cores. Properly warmed `truffle-kanren` on GraalVM beats 32-core `concurrentKanren` on every core benchmark—even single-threaded (`appendo-backward` 2.9×, `reverso-backward` 4.7×, `subst-chain-500` 2.9×, and `concurrentKanren`'s own `pluso-500` 1.1×)—and edges it out on the 32-core `pluso-batch-32` run."
-    )
-    lines.append(
-        "- **`truffle-kanren` vs. `faster-minikanren` (Chez `-O3`):** Once properly warmed, single-core GraalVM `truffle-kanren` beats Chez `-O3` on `appendo-backward` (**12.4 ms vs. 15.7 ms**). On unification-heavy and `=/=`-heavy microbenchmarks (`subst-chain-500`, `petersen-3color-diseq`, `pluso-500`), Chez Scheme's AOT compiler + 16-way integer trie stays 2.9–3.8× ahead because `truffle-kanren` still crosses `@TruffleBoundary` on `%mk-walk` and `%mk-unify` and allocates per-context GC pressure across 32 exclusive contexts in `ParallelKanren`."
-    )
-    lines.append(
-        "- **Next high-leverage optimizations (see [`docs/minikanren-research.md`](minikanren-research.md)):** Removing `@TruffleBoundary` from fast-path `%mk-walk` / `%mk-unify` specializations in `MiniKanrenPrimitives.java` and adopting a refocused big-step search driver (Hemann '26) so Graal partially evaluates hot unification loops directly."
-    )
-    lines.append("")
     lines.append("## Reproduce")
     lines.append("")
     lines.append("```sh")

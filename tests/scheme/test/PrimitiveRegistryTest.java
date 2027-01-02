@@ -77,7 +77,7 @@ public class PrimitiveRegistryTest {
                 before++;
             }
         }
-        assertEquals(295, before);
+        assertEquals(296, before);
     }
 
     /** A primitive's factory makes a new node each time: a call site runs a node of its own. */
@@ -116,6 +116,7 @@ public class PrimitiveRegistryTest {
                     <= (<= 1 2)
                     >= (>= 1 2)
                     %mk-var (%mk-var)
+                    %mk-scope (%mk-scope '())
                     %mk-var? (%mk-var? 1)
                     %mk-var-id (%mk-var-id (%mk-var))
                     %mk-walk (%mk-walk 1 '())

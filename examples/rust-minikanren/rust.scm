@@ -612,6 +612,13 @@
              (rust-pattern-determined? (car patterns) (car known) s)
              (rust-pattern-list-determined? (cdr patterns) (cdr known) s)))))
 
+(define (rust-stream-first st)
+  (cond
+    ((or (not st) (null? st)) #f)
+    ((procedure? st) (rust-stream-first (st)))
+    ((pair? st) (car st))
+    (else st)))
+
 (define (rust-match-arm pattern body value result env earlier store-in store-out s)
   (let ((goal (rust-eval/store body (append (rust-pattern-bindings pattern value s) env)
                                result store-in store-out)))
@@ -622,7 +629,8 @@
                  (let excluded? ((patterns earlier))
                    (cond
                      ((null? patterns) ((== #t #t) s))
-                     ((null? ((rust-match-pattern (car patterns) value env) s))
+                     ((not (rust-stream-first
+                            ((rust-match-pattern (car patterns) value env) (unify #t #t s))))
                       (excluded? (cdr patterns)))
                      (else '())))))
          s))))
@@ -634,16 +642,17 @@
           '()
           (let* ((pattern (rust-resolve-pattern (walk (caar cases) s) env))
                  (body (cadar cases))
-                 (matches ((rust-match-pattern pattern value env) s)))
+                 (trial-s (unify #t #t s))
+                 (matched (rust-stream-first ((rust-match-pattern pattern value env) trial-s))))
             (cond
-              ((null? matches) (scan (cdr cases) earlier))
-              ((or (eq? s (car matches)) (rust-pattern-determined? pattern value s))
-               (rust-match-arm pattern body value result env earlier store-in store-out (car matches)))
+              ((not matched) (scan (cdr cases) earlier))
+              ((or (eq? trial-s matched) (rust-pattern-determined? pattern value s))
+               (rust-match-arm pattern body value result env earlier store-in store-out matched))
               (else
                ;; The arm applies to some bindings. A later arm can succeed only when its
                ;; result makes this pattern impossible. An unresolved exclusion yields no answer.
                ((disj (lambda (ignored)
-                        (rust-match-arm pattern body value result env earlier store-in store-out (car matches)))
+                        (rust-match-arm pattern body value result env earlier store-in store-out matched))
                       (lambda (ignored) (scan (cdr cases) (cons pattern earlier))))
                 s))))))))
 
